@@ -1,0 +1,153 @@
+/* Pure helpers (browser globals + node require). No DOM. */
+(function(root){
+const PKEY="lifehud.pins.v1", CKEY="lifehud.car";
+function pinsLoad(store){try{const o=JSON.parse(store.getItem(PKEY)||"{}");return{saved:Array.isArray(o.saved)?o.saved:[],hidden:Array.isArray(o.hidden)?o.hidden:[],updated:Number.isFinite(o.updated)?o.updated:0}}catch(e){return{saved:[],hidden:[],updated:0}}}
+function pinsSave(store,st){try{store.setItem(PKEY,JSON.stringify(st))}catch(e){}}
+function pinsEffective(defs,st){return defs.filter(d=>d.lat!=null&&!st.hidden.includes(d.id)).concat(st.saved)}
+function pinsAdd(st,p){st.saved.push({id:"u"+Date.now().toString(36)+Math.floor(Math.random()*1e4),type:p.type,name:p.name,lat:p.lat,lon:p.lon,desc:p.desc||""});return st}
+function pinsRemove(st,id){const n=st.saved.length;st.saved=st.saved.filter(p=>p.id!==id);if(st.saved.length===n&&!st.hidden.includes(id))st.hidden.push(id);return st}
+function pinsMove(st,defs,id,lat,lon){const s=st.saved.find(p=>p.id===id);if(s){s.lat=lat;s.lon=lon}else{const d=defs.find(p=>p.id===id);if(d){st.hidden.push(id);st.saved.push({id:"m"+id,type:d.type,name:d.name,lat,lon,desc:d.desc||""})}}return st}
+/* rename / describe a pin; a built-in pin becomes an editable copy (same trick as moving it) */
+function pinsEdit(st,defs,id,name,desc){const s=st.saved.find(p=>p.id===id);if(s){s.name=name;s.desc=desc}else{const d=defs.find(p=>p.id===id);if(d){st.hidden.push(id);st.saved.push({id:"m"+id,type:d.type,name,lat:d.lat,lon:d.lon,desc})}}return st}
+/* validate a pin overlay from outside (server POST, server copy on the device): unknown fields dropped, bad pins dropped */
+const PTYPES=["Home","Work","Gym","Coffee","School","Other"],PID=/^[A-Za-z0-9_-]{1,40}$/,pfin=(v,l)=>typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=l,pstr=(v,n)=>typeof v==="string"?v.slice(0,n):"";
+function pinsClean(j){if(!j||typeof j!=="object"||Array.isArray(j)||!Array.isArray(j.saved)||!Array.isArray(j.hidden))return{error:"bad shape"};
+  if(j.saved.length>40||j.hidden.length>40)return{error:"too many"};const u=Number(j.updated);if(!(typeof j.updated==="number"&&Number.isFinite(u)&&u>=0))return{error:"bad updated"};
+  const seen=Object.create(null),saved=[],hidden=[];
+  for(const p of j.saved){if(!p||typeof p!=="object"||typeof p.id!=="string"||!PID.test(p.id)||Object.hasOwn(seen,p.id)||!PTYPES.includes(p.type)||!pfin(p.lat,90)||!pfin(p.lon,180))continue;seen[p.id]=1;saved.push({id:p.id,type:p.type,name:pstr(p.name,40).trim()||p.type,lat:p.lat,lon:p.lon,desc:pstr(p.desc,240)})}
+  const hs=Object.create(null);for(const h of j.hidden)if(typeof h==="string"&&PID.test(h)&&!Object.hasOwn(hs,h)){hs[h]=1;hidden.push(h)}
+  return{value:{saved,hidden,updated:Math.floor(u)}}}
+/* car: stored {lat,lon,time(ms)} or {removed:true}; a real one replaces the DATA.car sample */
+function carLoad(store){try{const o=JSON.parse(store.getItem(CKEY)||"null");return o&&typeof o==="object"?o:null}catch(e){return null}}
+function carSave(store,lat,lon,time){const c={lat:+lat,lon:+lon,time:time==null?Date.now():+time};if(!isFinite(c.lat)||!isFinite(c.lon))return null;try{store.setItem(CKEY,JSON.stringify(c))}catch(e){}return c}
+function carRemove(store){try{store.setItem(CKEY,JSON.stringify({removed:true,v:2,time:Date.now()}))}catch(e){}}
+/* server car {lat,lon,at} vs local: returns {lat,lon,time} to adopt when the server one is newer, else null. A removal only blocks it if made by this version (v:2) and newer; older removals (the old button re-parked/removed by accident) never hide the real car. */
+function carPick(mine,srv){const t=srv&&Date.parse(srv.at);if(!srv||typeof srv.lat!=="number"||typeof srv.lon!=="number"||!isFinite(t))return null;
+  if(mine&&(mine.removed?mine.v===2:isFinite(mine.lat))&&t<=(mine.time||0))return null;return{lat:srv.lat,lon:srv.lon,time:t}}
+function carEffective(seed,saved){if(saved&&saved.removed)return null;if(saved&&isFinite(saved.lat))return saved;return seed&&!saved?seed:null}
+function parkedText(c){if(!c)return"";if(c.text)return"Parked "+c.text;return"Parked "+new Date(c.time).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"})}
+function simplifyStreet(n){
+  if(!n)return"";const o=String(n).trim();
+  if(/^(I|US|SR|ID|Hwy|Highway|State Highway|Interstate)[ -]?\d+/i.test(o))return o;
+  const dir="(?:north|south|east|west|northeast|northwest|southeast|southwest|n|s|e|w|ne|nw|se|sw)";
+  let t=o;for(let i=0;i<3;i++){const u=t.replace(new RegExp("^"+dir+"\\.?\\s+","i"),"");if(u===t||!u)break;t=u}
+  const typ="(?:street|st|road|rd|drive|dr|avenue|ave|boulevard|blvd|lane|ln|way|court|ct|place|pl|parkway|pkwy|circle|cir)";
+  const v=t.replace(new RegExp("\\s+"+typ+"\\.?$","i"),"");
+  return v||t||o;
+}
+const rad=d=>d*Math.PI/180;
+function haversineMi(a,b){const R=3958.8,dl=rad(b.lat-a.lat),dn=rad(b.lon-a.lon),x=Math.sin(dl/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+function bearingTo(a,b){const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat)),x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));return(Math.atan2(y,x)*180/Math.PI+360)%360}
+/* pitch 0 up to zoom 13, linear to 55 at 16.5 */
+function pitchFor(z){return Math.max(0,Math.min(55,(z-13)/3.5*55))}
+/* ---- route helpers ---- */
+const dayStamp=d=>{d=d||new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const RT_PREFIX="lifehud.rt.";
+function routeKey(a,b,day){const f=p=>(+p.lat).toFixed(4)+","+(+p.lon).toFixed(4);return RT_PREFIX+(day||dayStamp())+"|"+f(a)+"|"+f(b)}
+const metersToMiles=m=>m/1609.344;
+const secondsToMin=s=>Math.max(1,Math.round(s/60));
+function routeText(r,name){return r.approx?"~"+metersToMiles(r.dist).toFixed(1)+" mi to "+name:metersToMiles(r.dist).toFixed(1)+" mi \u00b7 "+secondsToMin(r.dur)+" min to "+name}
+/* nearest point-to-segment distance; pts = [[x,y],...] in any planar units */
+function distToSeg(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;let t=l?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}
+function distToLine(p,pts){let b=Infinity;for(let i=0;i<pts.length-1;i++)b=Math.min(b,distToSeg(p,pts[i],pts[i+1]));if(pts.length===1)b=Math.hypot(p[0]-pts[0][0],p[1]-pts[0][1]);return b}
+function tileOf(lat,lon,z){const n=2**z,x=(lon+180)/360*n,s=Math.sin(rad(lat)),y=(0.5-Math.log((1+s)/(1-s))/(4*Math.PI))*n;return{x:Math.floor(x),y:Math.floor(y),fx:x-Math.floor(x),fy:y-Math.floor(y)}}
+/* missions.json comes from outside the app: escape everything, clamp, never trust shape */
+const esc=v=>String(v??"").slice(0,200).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const MPINS=["Work","Home","Gym","School","Coffee"];
+/* optional own location for a mission: only kept when both numbers are real coordinates */
+function mLoc(m){const la=m.lat,lo=m.lon;return typeof la==="number"&&typeof lo==="number"&&isFinite(la)&&isFinite(lo)&&Math.abs(la)<=90&&Math.abs(lo)<=180?{lat:la,lon:lo,place:String(m.place??"").slice(0,60) /* raw: every display site escapes it */}:{}}
+function cleanMissions(j){const l=j&&Array.isArray(j.missions)?j.missions:null;if(!l)return null;
+  const out=l.filter(m=>m&&typeof m.title==="string"&&m.title.trim()).slice(0,12).map(m=>{const title=esc(m.title),hl=esc(m.hl),id=typeof m.id==="string"&&/^[A-Za-z0-9_.:-]{1,64}$/.test(m.id)?m.id:"";
+    return{...(id?{id}:{}),key:id||m.title.toLowerCase().trim(),title,hl:hl&&title.includes(hl)?hl:"",due:esc(m.due),done:m.done===true,overdue:m.overdue===true&&m.done!==true,pin:MPINS.includes(m.pin)?m.pin:"Work",cat:missionCat({cat:m.cat,pin:MPINS.includes(m.pin)?m.pin:"Work"}),note:esc(m.note),...mLoc(m)}});
+  return out.length?out:null}
+/* mission category: explicit valid cat wins (case-insensitive), else derived from the pin. Shared by server and client. */
+const CATS=["work","school","health","home","money","social","other"],PINCAT={Work:"work",School:"school",Gym:"health",Home:"home",Coffee:"social"};
+function missionCat(m){const c=typeof(m&&m.cat)==="string"?m.cat.trim().toLowerCase():"";return CATS.includes(c)?c:PINCAT[m&&m.pin]||"other"}
+/* money.json comes from outside the app: escape labels, clamp, format numbers only */
+function cleanMoney(j){if(!j||typeof j!=="object")return null;const n=(v,lo,hi)=>typeof v==="number"&&isFinite(v)&&v>=lo&&v<=hi;
+  if(!n(j.netWorth,-1e8,1e8)||!n(j.weekBudget,0,1e5)||!n(j.weekSpent,0,1e6))return null;
+  const nw=j.netWorth,goal=n(j.netWorthGoal,1e-9,1e10)?j.netWorthGoal:Math.max(5000,(Math.floor(Math.max(nw,0)/5000)+1)*5000);
+  const tx=(Array.isArray(j.transactions)?j.transactions:[]).filter(t=>t&&typeof t.label==="string"&&n(t.amount,-1e6,1e6)).slice(0,20)
+    .map(t=>({label:String(t.label).slice(0,60).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";"),amount:t.amount,date:typeof t.date==="string"&&DAYRE.test(t.date)?t.date:""}));
+  const u=new Date(j.updated);
+  return{netWorth:nw,netWorthGoal:goal,weekBudget:j.weekBudget,weekSpent:j.weekSpent,weekLeft:j.weekBudget-j.weekSpent,weekStart:typeof j.weekStart==="string"&&DAYRE.test(j.weekStart)?j.weekStart:"",transactions:tx,updated:isNaN(u)?"":u.toISOString()}}
+/* payday = money-in of PAYDAY_MIN ($200). seen = opaque hashes only (never labels or amounts). seen null = first run on this device: seed, play nothing. */
+const PAYDAY_MIN=200;
+const payHash=t=>{let h=5381;for(const c of t.date+"|"+t.amount+"|"+t.label)h=(h*33^c.charCodeAt(0))>>>0;return h.toString(36)};
+function newPaydays(tx,seen){const ok=(Array.isArray(tx)?tx:[]).filter(t=>t&&typeof t.amount==="number"&&t.amount>=PAYDAY_MIN),first=!Array.isArray(seen),old=first?[]:seen,
+  items=first?[]:ok.filter(t=>!old.includes(payHash(t)));
+  return{items,total:Math.round(items.reduce((s,t)=>s+t.amount,0)*100)/100,seen:old.concat((first?ok:items).map(payHash)).filter((h,i,l)=>l.indexOf(h)===i).slice(-60)}}
+/* ---- health: weeks run Monday..Sunday on "YYYY-MM-DD" local-day strings (UTC math, so no DST drift). Shared by client and server. ---- */
+const HTYPES=["strength","cardio","protein","creatine"],DAYRE=/^\d{4}-\d{2}-\d{2}$/;
+const hUtc=d=>{const[y,m,x]=d.split("-").map(Number);return Date.UTC(y,m-1,x)};
+const hStr=ms=>new Date(ms).toISOString().slice(0,10);
+const hAdd=(d,n)=>hStr(hUtc(d)+n*864e5);
+const hMonday=d=>hAdd(d,-((new Date(hUtc(d)).getUTCDay()+6)%7));
+const hDow=d=>(new Date(hUtc(d)).getUTCDay()+6)%7;
+const hValidDay=d=>typeof d==="string"&&DAYRE.test(d)&&hStr(hUtc(d))===d;
+/* the client's "today" is trusted only within 2 days of the server's UTC date */
+function hToday(param,nowMs){const s=hStr(nowMs==null?Date.now():nowMs);return hValidDay(param)&&Math.abs(hUtc(param)-hUtc(s))<=2*864e5?param:s}
+const hNew=today=>({level:1,weekStart:hMonday(today),log:[],history:[]});
+const hCount=(log,type,from,to)=>log.filter(e=>e.type===type&&e.day>=from&&e.day<=to).length;
+function hWeek(st){const e=hAdd(st.weekStart,6);return{strength:hCount(st.log,"strength",st.weekStart,e),cardio:hCount(st.log,"cardio",st.weekStart,e)}}
+/* close every finished week: goal met (3 strength + 1 cardio) = +1 level, else -1 (min 1). Pure: returns a new state. */
+function hRollover(st,today){
+  if(!st||typeof st.level!=="number")return hNew(today);
+  let s={level:st.level,weekStart:st.weekStart,log:st.log.slice(),history:st.history.slice()};if(st.routine)s.routine=st.routine;const cur=hMonday(today);
+  while(s.weekStart<cur){const e=hAdd(s.weekStart,6),str=hCount(s.log,"strength",s.weekStart,e),car=hCount(s.log,"cardio",s.weekStart,e),met=str>=3&&car>=1;
+    s.level=met?s.level+1:Math.max(1,s.level-1);s.history.push({weekStart:s.weekStart,strength:Math.min(3,str),cardio:Math.min(1,car),met,levelAfter:s.level});s.weekStart=hAdd(s.weekStart,7)}
+  s.history=s.history.slice(-26);const keep=hAdd(today,-35);s.log=s.log.filter(e=>e.day>=keep);
+  if(s.routine&&s.routine.days)s.routine={...s.routine,days:Object.fromEntries(Object.entries(s.routine.days).filter(([d])=>d>=keep))};return s}
+/* ---- routine (phone events) + FOCUS. Events live in st.routine.days[day]={wake,gym,bed:"HH:MM"}; a bed event after midnight (before 04:00) belongs to the previous day and is stored as "24:MM" (late). ---- */
+const HCFG={wakeBy:"06:45",wakeDays:[0,1,2,3,4],gymDays:[0,2,4],bedBy:"22:30",bedDays:[6,0,1,2,3]}; /* day numbers: 0=Mon..6=Sun */
+const hCfg=r=>({...HCFG,...(r&&r.cfg)});
+function hZone(ms,tz){const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:tz||"America/Boise",hourCycle:"h23",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}).formatToParts(ms).map(x=>[x.type,x.value]));return{day:p.year+"-"+p.month+"-"+p.day,time:p.hour+":"+p.minute}}
+/* ev: wake|gym|bed|stack. Returns {st,day,time} (st unchanged when already recorded) or null for a bad event */
+function hRecord(st,ev,ms,tz){if(!["wake","gym","bed","stack"].includes(ev))return null;
+  const z=hZone(ms,tz);let day=z.day,time=z.time;if(ev==="bed"&&time<"04:00"){day=hAdd(day,-1);time=String(+time.slice(0,2)+24)+time.slice(2)}
+  const iso=new Date(ms).toISOString();let s=st;
+  if(ev==="stack"){for(const ty of["protein","creatine"])s=hLog(s,ty,day,iso)||s;return{st:s,day,time}}
+  const days={...(s.routine&&s.routine.days)},d={...days[day]};
+  if(d[ev])return{st:s,day,time:d[ev]};
+  d[ev]=time;days[day]=d;s={...s,routine:{...s.routine,days}};
+  if(ev==="gym"&&!(s.log||[]).some(x=>x.day===day&&(x.type==="strength"||x.type==="cardio"))){const w=hWeek(s);/* skipped when a workout was already logged by hand that day */s=(w.strength<3?hLog(s,"strength",day,iso):w.cardio===0?hLog(s,"cardio",day,iso):null)||s} // first arrival of the day logs one workout: strength until 3, then cardio once
+  return{st:s,day,time}}
+/* FOCUS: share of scheduled routine checks hit over the last 7 days; today's pending checks do not count. now = local "HH:MM". */
+function hFocus(st,today,now){const c=hCfg(st.routine),D=(st.routine&&st.routine.days)||{};let hit=0,tot=0,list=[];const bt={wake:{hit:0,tot:0},gym:{hit:0,tot:0},stack:{hit:0,tot:0},bed:{hit:0,tot:0}};
+  for(let k=6;k>=0;k--){const day=hAdd(today,-k),dw=hDow(day),ev=D[day]||{},isT=k===0,has=ty=>st.log.some(e=>e.type===ty&&e.day===day);
+    const chk=(id,label,sched,ok,exists,by)=>{let s="off";if(sched){s=ok?"hit":(!isT||exists||(by&&now>by))?"missed":"pending";if(s!=="pending"){tot++;bt[id].tot++}if(s==="hit"){hit++;bt[id].hit++}}
+      if(isT)list.push({id,label,state:s,...(ev[id]?{time:ev[id]}:{})})};
+    chk("wake","Wake",c.wakeDays.includes(dw),ev.wake&&ev.wake<=c.wakeBy,!!ev.wake,c.wakeBy);
+    chk("gym","Gym",c.gymDays.includes(dw),ev.gym||has("strength"),false,null); // any arrival time counts; today stays pending until the day ends
+    chk("stack","Stack",true,has("protein")&&has("creatine"),false,null);
+    chk("bed","Bed",c.bedDays.includes(dw),ev.bed&&ev.bed<=c.bedBy,!!ev.bed,c.bedBy)}
+  return{focusPct:tot?hit/tot:.5,hit,tot,list,by:bt}}
+/* returns the new state, or null when refused (bad type/day, per-day cap) */
+function hLog(st,type,day,nowIso){if(!HTYPES.includes(type)||!hValidDay(day))return null;
+  const n=st.log.filter(e=>e.type===type&&e.day===day).length;if(n>=(type==="protein"||type==="creatine"?1:3))return null;
+  return{...st,log:st.log.concat([{t:nowIso||new Date().toISOString(),type,day}])}}
+function hUndo(st,type,day){if(!HTYPES.includes(type)||!hValidDay(day))return null;
+  let k=-1;st.log.forEach((e,i)=>{if(e.type===type&&e.day===day)k=i});if(k<0)return null;return{...st,log:st.log.filter((_,i)=>i!==k)}}
+const hDays7=(st,today,ty)=>{const from=hAdd(today,-6);return new Set(st.log.filter(e=>e.type===ty&&e.day>=from&&e.day<=today).map(e=>e.day)).size};
+const hR1=n=>Math.round(n*10)/10;
+/* each stat returns {pct (0..1), parts:[{label,delta}]} where delta is in percentage points and the parts add up to pct*100 (a final "Capped" part covers any clamp) */
+function hStrengthParts(st,today){const w=hWeek(st),s=Math.min(3,w.strength),cr=hDays7(st,today,"creatine"),parts=[{label:s+" of 3 strength workouts this week",delta:s/3*80},{label:"Creatine "+cr+" of the last 7 days",delta:cr/7*20}];
+  return{pct:(s/3*80+cr/7*20)/100,parts}}
+function hRecoveryParts(st,today){const pr=hDays7(st,today,"protein"),cr=hDays7(st,today,"creatine"),parts=[{label:"Base",delta:40},{label:"Protein "+pr+" of the last 7 days",delta:pr*5},{label:"Creatine "+cr+" of the last 7 days",delta:cr*3.5}],sum=40+pr*5+cr*3.5;
+  if(sum>100)parts.push({label:"Capped",delta:100-sum});return{pct:Math.min(100,sum)/100,parts}}
+function hFocusParts(st,today,now){const f=hFocus(st,today,now),N={wake:"Wake",gym:"Gym",stack:"Morning Stack",bed:"Bed"};
+  return{pct:f.focusPct,hit:f.hit,tot:f.tot,parts:["wake","gym","stack","bed"].map(id=>({label:N[id],hit:f.by[id].hit,tot:f.by[id].tot,pending:f.list.some(x=>x.id===id&&x.state==="pending")}))}}
+/* daily energy: starts 100 (90 if yesterday's Morning Stack was missed), -8 per done mission, -20 per strength/cardio workout logged today, floor 10 */
+function hStamina(st,today,doneMissions){const y=hAdd(today,-1),has=(ty,d)=>st.log.some(e=>e.type===ty&&e.day===d),start=has("protein",y)&&has("creatine",y)?100:90,
+  missions=Math.max(0,doneMissions|0),workouts=st.log.filter(e=>e.day===today&&(e.type==="strength"||e.type==="cardio")).length,
+  parts=[{label:start===100?"Started the day at 100%":"Started the day at 90% (no Morning Stack yesterday)",delta:start}];
+  if(missions)parts.push({label:missions+(missions===1?" mission done":" missions done"),delta:-8*missions});
+  if(workouts)parts.push({label:workouts+(workouts===1?" workout":" workouts"),delta:-20*workouts});
+  const raw=start-8*missions-20*workouts,pct=Math.max(10,Math.min(100,raw));if(pct!==raw)parts.push({label:"Floor",delta:pct-raw});
+  return{pct,start,missions,workouts,parts}}
+function hNums(st,today){const w=hWeek(st),s=Math.min(3,w.strength),c=Math.min(1,w.cardio);
+  return{xp:(s+c)*25,strength:w.strength,cardio:w.cardio,healthPct:(s+c)/4,strengthPct:hStrengthParts(st,today).pct,recoveryPct:hRecoveryParts(st,today).pct,
+    met:s>=3&&c>=1,toGo:3-s+1-c,daysLeft:7-hDow(today)}}
+const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor};
+if(typeof module!=="undefined")module.exports=api;else Object.assign(root,api);
+})(typeof window!=="undefined"?window:globalThis);
