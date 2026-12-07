@@ -56,9 +56,12 @@ const esc=v=>String(v??"").slice(0,200).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(
 const MPINS=["Work","Home","Gym","School","Coffee"];
 /* optional own location for a mission: only kept when both numbers are real coordinates */
 function mLoc(m){const la=m.lat,lo=m.lon;return typeof la==="number"&&typeof lo==="number"&&isFinite(la)&&isFinite(lo)&&Math.abs(la)<=90&&Math.abs(lo)<=180?{lat:la,lon:lo,place:String(m.place??"").slice(0,60) /* raw: every display site escapes it */}:{}}
+function clientAgent(a){if(!a||typeof a!=="object")return null;const id=typeof a.id==="string"?a.id.trim().slice(0,80):"",name=esc(typeof a.name==="string"?a.name.trim():"").trim();
+  if(!id||!name||/[\u0000-\u001f\s]/.test(id))return null;return{id,name}}
 function cleanMissions(j){const l=j&&Array.isArray(j.missions)?j.missions:null;if(!l)return null;
   const out=l.filter(m=>m&&typeof m.title==="string"&&m.title.trim()).slice(0,12).map(m=>{const title=esc(m.title),hl=esc(m.hl),id=typeof m.id==="string"&&/^[A-Za-z0-9_.:-]{1,64}$/.test(m.id)?m.id:"";
-    return{...(id?{id}:{}),key:id||m.title.toLowerCase().trim(),title,hl:hl&&title.includes(hl)?hl:"",due:esc(m.due),done:m.done===true,overdue:m.overdue===true&&m.done!==true,pin:MPINS.includes(m.pin)?m.pin:"Work",cat:missionCat({cat:m.cat,pin:MPINS.includes(m.pin)?m.pin:"Work"}),note:esc(m.note),...mLoc(m)}});
+    const agent=clientAgent(m.agent),canSend=!!(agent&&typeof m.goal==="string"&&m.goal.trim());
+    return{...(id?{id}:{}),key:id||m.title.toLowerCase().trim(),title,hl:hl&&title.includes(hl)?hl:"",due:esc(m.due),done:m.done===true,overdue:m.overdue===true&&m.done!==true,pin:MPINS.includes(m.pin)?m.pin:"Work",cat:missionCat({cat:m.cat,pin:MPINS.includes(m.pin)?m.pin:"Work"}),note:esc(m.note),...mLoc(m),...(agent?{agent}:{}),...(canSend?{canSend:true}:{})}});
   return out.length?out:null}
 /* mission category: explicit valid cat wins (case-insensitive), else derived from the pin. Shared by server and client. */
 const CATS=["work","school","health","home","money","social","other"],PINCAT={Work:"work",School:"school",Gym:"health",Home:"home",Coffee:"social"};

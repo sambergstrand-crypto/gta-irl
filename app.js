@@ -439,6 +439,20 @@ const CATS_UI={work:["#A6EBD9",'<path d="M-3-7h6L2-4h-4zM-2.500-3h5C6 0 7 3 7 5.
  money:["#7CF29A",[8,1,-6].map(y=>`<ellipse cy="${y}" rx="6" ry="2.300"/>`).join("")],social:["#8FE8D2",'<circle cx="-3" cy="-3" r="2.600"/><circle cx="3.500" cy="-2.500" r="2.200"/><path d="M-7.500 6.500Q-7.500 0-3-.2 1.500 0 1.500 6.500ZM2 6.500Q2 1.500 4-.4 7.500 0 7.500 6.500Z"/>'],other:["#C9C3D6",GLYPH.dot]};
 const catIcon=m=>{const[col,g]=CATS_UI[missionCat(m)];return `<svg viewBox="-10 -10 20 20"><circle r="10" fill="${col}"/><g transform="scale(.7)" fill="${INK2}" stroke="none">${g.replace(/\$\{C\}/g,col)}</g></svg>`};
 const ckb=(x,i)=>`<b class="ck${x.done?" on":""}" data-k="${i}" role="button" aria-label="${x.done?"undo done":"mark done"}"></b>`;
+/* Send to the owning bot. "Sent today" lives on this device (lifehud.sent) so the missions feed stays unchanged. */
+const SENTK="lifehud.sent";
+function sentDay(key){try{const o=JSON.parse(store.getItem(SENTK)||"{}");return o&&typeof o[key]==="string"?o[key]:""}catch(e){return""}}
+function rememberSent(key,day){try{const o=JSON.parse(store.getItem(SENTK)||"{}");const n=o&&typeof o==="object"?o:{};if(day)n[key]=day;else delete n[key];store.setItem(SENTK,JSON.stringify(n))}catch(e){}}
+function sendRow(m,i){if(!m||m.done||!m.canSend||!m.agent)return"";const name=m.agent.name;
+  if(sentDay(m.key)===dayStamp())return`<span class="snd"><span class="sent">Sent to ${name}</span><button type="button" class="rs" data-rs="${i}">Resend</button></span>`;
+  return`<button type="button" class="sa" data-sa="${i}">Send to ${name}</button>`}
+function wireSend(root){if(!root)return;root.querySelectorAll(".sa").forEach(e=>e.onclick=ev=>{ev.stopPropagation();sendToAgent(+e.dataset.sa,false)});
+  root.querySelectorAll(".rs").forEach(e=>e.onclick=ev=>{ev.stopPropagation();sendToAgent(+e.dataset.rs,true)})}
+function sendToAgent(i,resend){const m=DATA.missions[i];if(!m||m.done||!m.canSend||!m.agent)return;if(sentDay(m.key)===dayStamp()&&!resend)return;
+  const was=sentDay(m.key);rememberSent(m.key,dayStamp());if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);if(!API)return;
+  fetch("api/dispatch",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({key:m.key,resend:!!resend})})
+    .then(r=>{if(r.status===409)return;if(!r.ok)throw 0})
+    .catch(()=>{rememberSent(m.key,was);if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);toast("Could not send")})}
 /* mark done: optimistic, saved via POST api/done (static copy without /api: session-only); reverts + toast on failure */
 function setDone(i,v){const m=DATA.missions[i];if(!m||m.done===v)return;const was=[m.done,m.overdue,DATA.overdueTasks];
   if(v){m._od=m.overdue;m.done=true;m.overdue=false}else{m.done=false;m.overdue=!!m._od}
@@ -477,8 +491,9 @@ function showList(g){
 }
 function showCard(i){
   hideCard();const m=DATA.missions[i];if(!m||!bigMap)return;selM=i;selSet=true;if(carRoute){carRoute=false;updateRoute()}
-  mountCard(`<div class="mcard"><div class="mh"><i class="mt">${catIcon(m)}</i><h3>${m.title}</h3></div><p>${m.note}</p><span class="k">DUE ${m.due}${m.overdue?" / OVERDUE":""}${m.done?" / DONE":""}</span><div class="mdw"><button class="md${m.done?" und":""}">${m.done?"UNDO":"MARK DONE"}</button></div></div>`,locOf(i),true);
+  mountCard(`<div class="mcard"><div class="mh"><i class="mt">${catIcon(m)}</i><h3>${m.title}</h3></div><p>${m.note}</p><span class="k">DUE ${m.due}${m.overdue?" / OVERDUE":""}${m.done?" / DONE":""}</span>${sendRow(m,i)}<div class="mdw"><button class="md${m.done?" und":""}">${m.done?"UNDO":"MARK DONE"}</button></div></div>`,locOf(i),true);
   cardEl.querySelector(".md").onclick=ev=>{ev.stopPropagation();setDone(i,!m.done)};
+  wireSend(cardEl);
   renderUI();
 }
 function mountCard(html,p,fit){
