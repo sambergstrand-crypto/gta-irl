@@ -14,6 +14,8 @@ delete process.env.BLOB_READ_WRITE_TOKEN;
 delete process.env.VERCEL_ENV;
 process.env.BOT_SECRET = "test-secret-value-123";
 process.env.SESSION_SECRET = "test-session-value-123";
+delete process.env.DISPATCH_WEBHOOK_URL;
+delete process.env.DISPATCH_WEBHOOK_SECRET;
 
 const { cleanPayload, signValue, mkey } = await import("../api/_lib/core.mjs");
 const { default: missions } = await import("../api/missions.mjs");
