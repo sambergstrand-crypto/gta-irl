@@ -5,6 +5,22 @@ import L from "../lib.js";
 const Q = "dispatch.json", S = "dispatch-sent.json";
 const bag = (o) => { const n = Object.create(null); if (o && typeof o === "object") for (const k of Object.keys(o)) n[k] = o[k]; return n; };
 
+// Best-effort ping so the owning bot hears a tap immediately. Missing env, a slow endpoint, or any error stays silent and never changes the tap response. Never log the secret.
+async function notifyQueued(p) {
+  const url = process.env.DISPATCH_WEBHOOK_URL, secret = process.env.DISPATCH_WEBHOOK_SECRET;
+  if (!url || !secret) return;
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 3000);
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret },
+      body: JSON.stringify({ event: "dispatch.queued", missionId: p.missionId, title: p.title, agent: { id: p.agent.id, name: p.agent.name }, requestedAt: p.requestedAt }),
+      signal: ac.signal
+    });
+  } catch { /* swallow */ }
+  finally { clearTimeout(timer); }
+}
+
 export default async function handler(req, res) {
   if (req.method === "GET") { // bot: hand off queued "send to agent" requests, once
     if (!bearerOk(req, process.env.BOT_SECRET)) return send(res, 401, { error: "unauthorized" });
@@ -30,13 +46,15 @@ export default async function handler(req, res) {
     const prev = Object.hasOwn(sent, j.key) ? sent[j.key] : null;
     if (prev && prev.day === day && j.resend !== true) return send(res, 409, { error: "sent" });
     const at = new Date().toISOString();
+    const item = { missionId: j.key, title: mission.title, agent: { id: mission.agent.id, name: mission.agent.name }, goal: mission.goal, requestedAt: at };
     const cur = await getJSON(Q);
-    const queue = (Array.isArray(cur) ? cur : []).concat([{ missionId: j.key, title: mission.title, agent: { id: mission.agent.id, name: mission.agent.name }, goal: mission.goal, requestedAt: at }]);
+    const queue = (Array.isArray(cur) ? cur : []).concat([item]);
     sent[j.key] = { at, day, name: mission.agent.name };
     const keep = Object.create(null);
     for (const [k, v] of Object.entries(sent).sort((x, y) => String(y[1].at).localeCompare(String(x[1].at))).slice(0, 50)) keep[k] = v;
     await putJSON(Q, queue.slice(-50));
     await putJSON(S, keep);
+    await notifyQueued(item);
     return send(res, 200, { ok: true, sentAt: at });
   }
   send(res, 405, { error: "method" });
