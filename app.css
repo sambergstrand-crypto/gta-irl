@@ -159,6 +159,10 @@ button,input{font-family:inherit;font-weight:inherit}
 .ck.on:before{background:#FF6FB5;box-shadow:inset 0 0 0 3px #1a1722}
 .m.sel .ck:before{border-color:#d63384}
 .mdw{text-align:right;margin-top:8px}.mcard .md{pointer-events:auto;min-height:40px;padding:0 18px;border:0;border-radius:20px;background:#F58FC0;color:#1a1722;font:700 15px/1 "Avenir Next Condensed","DIN Condensed","Arial Narrow",Impact,sans-serif;letter-spacing:.5px;text-transform:uppercase;cursor:pointer}
+.mcard>.sa{pointer-events:auto;display:block;width:100%;box-sizing:border-box;min-height:40px;margin-top:8px;padding:0 12px;border:0;border-radius:16px;background:#8FE8D2;color:#1a1722;font:700 13px/1.15 "Avenir Next Condensed","DIN Condensed","Arial Narrow",Impact,sans-serif;letter-spacing:.4px;text-transform:uppercase;cursor:pointer}
+.mcard>.snd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.mcard>.snd .sent{font:700 12px/1.2 "Avenir Next Condensed","Arial Narrow",sans-serif;letter-spacing:.5px;color:#8FE8D2;text-transform:uppercase}
+.mcard>.snd .rs{pointer-events:auto;min-height:36px;padding:0 12px;border:0;border-radius:16px;background:none;color:#8FE8D2;box-shadow:inset 0 0 0 1px rgba(143,232,210,.75);font:700 13px/1 "Avenir Next Condensed","Arial Narrow",sans-serif;letter-spacing:.4px;text-transform:uppercase;cursor:pointer}
 /* health */
 .bar.seg4:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to right,transparent 0,transparent calc(25% - 1.5px),var(--ink2) calc(25% - 1.5px),var(--ink2) 25%)}
 #cluster .lv{font-size:9px;font-weight:700;letter-spacing:.5px;color:#E8A9C4;flex:none}

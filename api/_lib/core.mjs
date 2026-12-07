@@ -52,9 +52,19 @@ export function originInfo(req, env = process.env) {
 }
 
 const s = (v, n) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "").slice(0, n);
+// Optional owning bot. Absent = omit. Present but not {id, name} = error (the whole feed is rejected).
+function cleanAgent(a) {
+  if (a == null) return null;
+  if (typeof a !== "object" || Array.isArray(a)) return { error: "bad agent" };
+  const id = typeof a.id === "string" ? a.id.trim() : "";
+  const name = typeof a.name === "string" ? a.name.trim() : "";
+  if (!id || !name || id.length > 80 || name.length > 80 || /[\u0000-\u001f\s]/.test(id) || /[\u0000-\u001f]/.test(name)) return { error: "bad agent" };
+  return { value: { id, name } };
+}
 // Strict shape check + coercion. Returns {error} or {value}.
 export function cleanPayload(j) {
   if (!j || typeof j !== "object" || Array.isArray(j) || !Array.isArray(j.missions)) return { error: "bad shape" };
+  let fieldErr = "";
   const missions = j.missions.filter((m) => m && typeof m === "object" && typeof m.title === "string" && m.title.trim()).slice(0, 12)
     .map((m) => {
       const o = { title: s(m.title, 200), hl: s(m.hl, 200), due: s(m.due, 60), done: m.done === true, overdue: m.overdue === true, pin: s(m.pin, 20), note: s(m.note, 300) };
@@ -63,8 +73,11 @@ export function cleanPayload(j) {
       if (typeof m.place === "string") o.place = m.place.slice(0, 60);
       const ok = (v, lim) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= lim;
       if (ok(m.lat, 90) && ok(m.lon, 180)) { o.lat = m.lat; o.lon = m.lon; } // both or neither
+      if (!fieldErr && m.agent != null) { const a = cleanAgent(m.agent); if (a.error) fieldErr = a.error; else o.agent = a.value; }
+      if (!fieldErr && m.goal != null) { if (typeof m.goal !== "string") fieldErr = "bad goal"; else { const g = m.goal.trim().slice(0, 2000); if (g) o.goal = g; } }
       return o;
     });
+  if (fieldErr) return { error: fieldErr };
   const od = Number(j.overdueTasks);
   const upd = new Date(j.updated);
   if (!(typeof j.updated === "string" && !isNaN(upd))) return { error: "bad updated" };
