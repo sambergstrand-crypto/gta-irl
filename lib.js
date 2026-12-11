@@ -113,7 +113,8 @@ function hRecord(st,ev,ms,tz){if(!["wake","gym","bed","stack"].includes(ev))retu
   const days={...(s.routine&&s.routine.days)},d={...days[day]};
   if(d[ev])return{st:s,day,time:d[ev]};
   d[ev]=time;days[day]=d;s={...s,routine:{...s.routine,days}};
-  if(ev==="gym"&&!(s.log||[]).some(x=>x.day===day&&(x.type==="strength"||x.type==="cardio"))){const w=hWeek(s);/* skipped when a workout was already logged by hand that day */s=(w.strength<3?hLog(s,"strength",day,iso):w.cardio===0?hLog(s,"cardio",day,iso):null)||s} // first arrival of the day logs one workout: strength until 3, then cardio once
+  if(ev==="gym"&&!(s.log||[]).some(x=>x.day===day&&(x.type==="strength"||x.type==="cardio"))){const w=hWeek(s);/* skipped when a workout was already logged by hand that day */
+    const ty=hDow(day)===5?"cardio":w.strength<3?"strength":w.cardio===0?"cardio":null;if(ty)s=hLog(s,ty,day,iso)||s} // Saturday (the stamped day's weekday; the hook uses America/Boise) is Zone 2: cardio. Any other day, including Sunday: strength until 3 this week, then cardio once
   return{st:s,day,time}}
 /* FOCUS: share of scheduled routine checks hit over the last 7 days; today's pending checks do not count. now = local "HH:MM". */
 function hFocus(st,today,now){const c=hCfg(st.routine),D=(st.routine&&st.routine.days)||{};let hit=0,tot=0,list=[];const bt={wake:{hit:0,tot:0},gym:{hit:0,tot:0},stack:{hit:0,tot:0},bed:{hit:0,tot:0}};
@@ -131,6 +132,16 @@ function hLog(st,type,day,nowIso){if(!HTYPES.includes(type)||!hValidDay(day))ret
   return{...st,log:st.log.concat([{t:nowIso||new Date().toISOString(),type,day}])}}
 function hUndo(st,type,day){if(!HTYPES.includes(type)||!hValidDay(day))return null;
   let k=-1;st.log.forEach((e,i)=>{if(e.type===type&&e.day===day)k=i});if(k<0)return null;return{...st,log:st.log.filter((_,i)=>i!==k)}}
+/* set one day's total for one type (0 clears). The cap is whatever hLog already enforces. Same count returns st, so a repeat cannot add rows. */
+function hSet(st,type,day,n,nowIso){if(!HTYPES.includes(type)||!hValidDay(day)||!Number.isInteger(n)||n<0||!st||!Array.isArray(st.log))return null;
+  let have=st.log.filter(e=>e.type===type&&e.day===day).length,s=st;if(have===n)return s;
+  while(have<n){const nx=hLog(s,type,day,nowIso);if(!nx)return s;s=nx;have++}
+  while(have>n){const nx=hUndo(s,type,day);if(!nx)return null;s=nx;have--}
+  return s}
+/* one wake "HH:MM" on routine.days[day], the same field a Shortcut wake writes. A time already stored stays if it is earlier. */
+function hWake(st,day,time){if(!hValidDay(day)||typeof time!=="string"||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||!st)return null;
+  const days={...(st.routine&&st.routine.days)},d={...days[day]};if(d.wake&&d.wake<=time)return st;
+  d.wake=time;days[day]=d;return{...st,routine:{...st.routine,days}}}
 const hDays7=(st,today,ty)=>{const from=hAdd(today,-6);return new Set(st.log.filter(e=>e.type===ty&&e.day>=from&&e.day<=today).map(e=>e.day)).size};
 const hR1=n=>Math.round(n*10)/10;
 /* each stat returns {pct (0..1), parts:[{label,delta}]} where delta is in percentage points and the parts add up to pct*100 (a final "Capped" part covers any clamp) */
@@ -151,6 +162,6 @@ function hStamina(st,today,doneMissions){const y=hAdd(today,-1),has=(ty,d)=>st.l
 function hNums(st,today){const w=hWeek(st),s=Math.min(3,w.strength),c=Math.min(1,w.cardio);
   return{xp:(s+c)*25,strength:w.strength,cardio:w.cardio,healthPct:(s+c)/4,strengthPct:hStrengthParts(st,today).pct,recoveryPct:hRecoveryParts(st,today).pct,
     met:s>=3&&c>=1,toGo:3-s+1-c,daysLeft:7-hDow(today)}}
-const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor};
+const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor};
 if(typeof module!=="undefined")module.exports=api;else Object.assign(root,api);
 })(typeof window!=="undefined"?window:globalThis);

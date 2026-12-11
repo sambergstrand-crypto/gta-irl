@@ -1,0 +1,357 @@
+// Health bot writes + Saturday Zone 2. Run: node --test test/health.test.mjs
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+const require = createRequire(import.meta.url);
+const dir = await mkdtemp(path.join(tmpdir(), "lh-health-"));
+process.env.LIFEHUD_DATA_DIR = dir;
+delete process.env.VERCEL;
+delete process.env.BLOB_READ_WRITE_TOKEN;
+delete process.env.VERCEL_ENV;
+process.env.BOT_SECRET = "bot-secret-0123456789abcdef";
+process.env.SESSION_SECRET = "test-session-value-123";
+process.env.HOOK_SECRET = "hook-secret-0123456789abcdefEXTRA";
+
+const { signValue } = await import("../api/_lib/core.mjs");
+const { getJSON, putJSON } = await import("../api/_lib/store.mjs");
+const { default: health } = await import("../api/health.mjs");
+const { default: hook } = await import("../api/hook.mjs");
+const L = require("../lib.js");
+
+const SECRET = process.env.BOT_SECRET;
+const HOOK = process.env.HOOK_SECRET;
+const TZ = "America/Boise";
+const today = L.hZone(Date.now(), TZ).day;
+
+function res() {
+  return { statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(s) { this.raw = s; this.json = JSON.parse(s); } };
+}
+async function call(req) {
+  const r = res();
+  await health(req, r);
+  return r;
+}
+async function callHook(req) {
+  const r = res();
+  await hook(req, r);
+  return r;
+}
+const cookie = () => `lh_session=${signValue(process.env.SESSION_SECRET, 864e5)}`;
+const auth = () => ({ authorization: `Bearer ${SECRET}` });
+const nOf = (st, type, day) => st.log.filter((e) => e.type === type && e.day === day).length;
+
+// Wall-clock instant in America/Boise for a calendar day, so the Saturday rule is not UTC's weekday.
+function boise(day, time) {
+  const [hh, mm] = time.split(":").map(Number);
+  const start = Date.parse(day + "T00:00:00Z");
+  for (let h = -14; h <= 14; h++) {
+    const ms = start + (hh + h) * 3600000 + mm * 60000;
+    const z = L.hZone(ms, TZ);
+    if (z.day === day && z.time === time) return ms;
+  }
+  throw new Error(`no Boise instant for ${day} ${time}`);
+}
+
+test("Saturday gym logs cardio; Sunday and weekdays keep strength-until-3 then cardio", () => {
+  const sat = "2026-12-12", sun = "2026-12-13", mon = "2026-12-07", fri = "2026-12-11", tue = "2026-12-08";
+  const satLog = L.hRecord(L.hNew(sat), "gym", boise(sat, "10:00"), TZ);
+  assert.equal(satLog.day, sat);
+  assert.equal(nOf(satLog.st, "cardio", sat), 1);
+  assert.equal(nOf(satLog.st, "strength", sat), 0);
+  assert.equal(typeof satLog.st.routine.days[sat].gym, "string");
+
+  // earlier the same week, two strength days: Saturday is still cardio, not the third strength
+  let mid = L.hLog(L.hLog(L.hNew(mon), "strength", mon), "strength", tue);
+  const satMid = L.hRecord(mid, "gym", boise(sat, "10:00"), TZ);
+  assert.equal(nOf(satMid.st, "cardio", sat), 1);
+  assert.equal(nOf(satMid.st, "strength", mon) + nOf(satMid.st, "strength", tue), 2);
+
+  // a workout already on the books that Saturday is left alone (one auto workout per day)
+  const handed = L.hLog(L.hNew(sat), "strength", sat);
+  const satHand = L.hRecord(handed, "gym", boise(sat, "10:00"), TZ);
+  assert.equal(nOf(satHand.st, "strength", sat), 1);
+  assert.equal(nOf(satHand.st, "cardio", sat), 0);
+
+  const again = L.hRecord(satLog.st, "gym", boise(sat, "11:00"), TZ);
+  assert.equal(again.st.log.length, satLog.st.log.length);
+  assert.equal(again.time, satLog.time);
+
+  assert.equal(L.hRecord(L.hNew(sun), "gym", boise(sun, "10:00"), TZ).st.log[0].type, "strength");
+  assert.equal(L.hRecord(L.hNew(mon), "gym", boise(mon, "10:00"), TZ).st.log[0].type, "strength");
+  assert.equal(L.hRecord(L.hNew(fri), "gym", boise(fri, "23:30"), TZ).st.log[0].type, "strength");
+  assert.equal(L.hRecord(L.hNew(sat), "gym", boise(sat, "00:30"), TZ).st.log[0].type, "cardio");
+
+  let full = L.hNew(mon);
+  full = L.hLog(full, "strength", mon);
+  full = L.hLog(full, "strength", mon);
+  full = L.hLog(full, "strength", mon);
+  assert.equal(L.hRecord(full, "gym", boise(tue, "10:00"), TZ).st.log.find((e) => e.day === tue).type, "cardio");
+});
+
+test("hSet sets a day's count, clamps to the cap, and a repeat does not add rows", () => {
+  assert.equal(typeof L.hSet, "function");
+  const day = "2026-12-10";
+  let st = L.hSet(L.hNew(day), "strength", day, 2, "2026-12-10T15:00:00.000Z");
+  const once = st.log.map((e) => e.t);
+  st = L.hSet(st, "strength", day, 2, "2026-12-10T16:00:00.000Z");
+  assert.deepEqual(st.log.map((e) => e.t), once);
+  st = L.hSet(st, "strength", day, 9, "2026-12-10T16:00:00.000Z");
+  assert.equal(st.log.length, 3);
+  st = L.hSet(st, "strength", day, 1, "2026-12-10T17:00:00.000Z");
+  assert.equal(st.log.length, 1);
+  assert.equal(st.log[0].t, once[0]);
+  st = L.hSet(st, "strength", day, 0, "2026-12-10T17:00:00.000Z");
+  assert.equal(st.log.length, 0);
+  st = L.hSet(st, "protein", day, 5, "2026-12-10T17:00:00.000Z");
+  assert.equal(st.log.length, 1);
+  assert.equal(st.log[0].type, "protein");
+  assert.equal(L.hSet(st, "zone2", day, 1), null);
+  assert.equal(L.hSet(st, "cardio", "2026-02-31", 1), null);
+  assert.equal(L.hSet(st, "cardio", day, 1.5), null);
+});
+
+test("logs written for a past week still move level when that week rolls", () => {
+  assert.equal(typeof L.hSet, "function");
+  const week = "2026-11-30"; // Monday
+  let st = L.hNew(week);
+  st = L.hSet(st, "strength", "2026-12-01", 3, "2026-12-01T18:00:00.000Z");
+  st = L.hSet(st, "cardio", "2026-12-02", 1, "2026-12-02T18:00:00.000Z");
+  const rolled = L.hRollover(st, "2026-12-10");
+  assert.equal(rolled.level, 2);
+  assert.equal(rolled.weekStart, "2026-12-07");
+  assert.equal(rolled.history.at(-1).met, true);
+  assert.equal(rolled.log.filter((e) => e.type === "strength").length, 3);
+  assert.equal(L.hNums(rolled, "2026-12-10").healthPct, 0);
+});
+
+test("POST /api/health with the bot secret sets counts and a repeat does not double them", async () => {
+  await putJSON("health.json", null);
+  const first = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "strength", count: 2, note: "drop me" }], extra: true } });
+  assert.equal(first.statusCode, 200);
+  assert.equal(first.json.ok, true);
+  assert.deepEqual(first.json.counts, [{ day: today, type: "strength", count: 2 }]);
+  assert.equal(typeof first.json.level, "number");
+  const saved = await getJSON("health.json");
+  assert.equal(nOf(saved, "strength", today), 2);
+  assert.equal(saved.log.some((e) => e.note), false);
+
+  const again = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "strength", count: 2 }] } });
+  assert.equal(again.statusCode, 200);
+  assert.deepEqual(again.json.counts, [{ day: today, type: "strength", count: 2 }]);
+  assert.deepEqual((await getJSON("health.json")).log, saved.log);
+
+  const cleared = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "strength", count: 0 }] } });
+  assert.deepEqual(cleared.json.counts, [{ day: today, type: "strength", count: 0 }]);
+  assert.equal(nOf(await getJSON("health.json"), "strength", today), 0);
+});
+
+test("bot health write clamps, rejects junk, and last count wins for a repeated day", async () => {
+  await putJSON("health.json", L.hNew(today));
+  const mixed = await call({ method: "POST", headers: auth(), body: { logs: [
+    { day: today, type: "strength", count: 1 },
+    { day: today, type: "strength", count: 9 },
+    { day: today, type: "protein", count: 4 },
+    { day: today, type: "creatine", count: 1 },
+    { day: today, type: "cardio", count: 2 }
+  ] } });
+  assert.equal(mixed.statusCode, 200);
+  assert.deepEqual(mixed.json.counts, [
+    { day: today, type: "strength", count: 3 },
+    { day: today, type: "protein", count: 1 },
+    { day: today, type: "creatine", count: 1 },
+    { day: today, type: "cardio", count: 2 }
+  ]);
+
+  const before = await getJSON("health.json");
+  const badType = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "zone2", count: 1 }] } });
+  assert.equal(badType.statusCode, 400);
+  const old = await call({ method: "POST", headers: auth(), body: { logs: [{ day: L.hAdd(today, -36), type: "cardio", count: 1 }] } });
+  assert.equal(old.statusCode, 400);
+  const future = await call({ method: "POST", headers: auth(), body: { logs: [{ day: L.hAdd(today, 1), type: "cardio", count: 1 }] } });
+  assert.equal(future.statusCode, 400);
+  const frac = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "cardio", count: 1.5 }] } });
+  assert.equal(frac.statusCode, 400);
+  const text = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "cardio", count: "1" }] } });
+  assert.equal(text.statusCode, 400);
+  const many = [];
+  for (let i = 0; i < 41; i++) many.push({ day: today, type: "strength", count: 1 });
+  assert.equal((await call({ method: "POST", headers: auth(), body: { logs: many } })).statusCode, 400);
+  const partial = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "strength", count: 1 }, { day: today, type: "nope", count: 1 }] } });
+  assert.equal(partial.statusCode, 400);
+  assert.deepEqual(await getJSON("health.json"), before);
+
+  const sessionShape = await call({ method: "POST", headers: auth(), body: { action: "log", type: "strength", day: today } });
+  assert.equal(sessionShape.statusCode, 400);
+  assert.deepEqual(await getJSON("health.json"), before);
+});
+
+test("bot health auth is the bearer secret; Sam's session log and undo stay the same", async () => {
+  await putJSON("health.json", L.hNew(today));
+  const open = await call({ method: "POST", headers: {}, body: { logs: [{ day: today, type: "strength", count: 1 }] } });
+  assert.equal(open.statusCode, 401);
+  assert.equal(open.json.error, "locked");
+  const wrong = await call({ method: "POST", headers: { authorization: "Bearer not-the-secret" }, body: { logs: [{ day: today, type: "strength", count: 1 }] } });
+  assert.equal(wrong.statusCode, 401);
+  assert.equal(wrong.json.error, "unauthorized");
+  assert.equal((await getJSON("health.json")).log.length, 0);
+
+  const set = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "strength", count: 1 }] } });
+  assert.equal(set.statusCode, 200);
+  const logged = await call({ method: "POST", headers: { origin: "http://localhost:3000", cookie: cookie() }, body: { action: "log", type: "strength", day: today } });
+  assert.equal(logged.statusCode, 200);
+  assert.equal(logged.json.ok, undefined);
+  assert.equal(nOf(logged.json, "strength", today), 2);
+  const undone = await call({ method: "POST", headers: { origin: "http://localhost:3000", cookie: cookie() }, body: { action: "undo", type: "strength", day: today } });
+  assert.equal(undone.statusCode, 200);
+  assert.equal(nOf(undone.json, "strength", today), 1);
+
+  const noOrigin = await call({ method: "POST", headers: { cookie: cookie() }, body: { action: "log", type: "cardio", day: today } });
+  assert.equal(noOrigin.statusCode, 403);
+
+  const got = await call({ method: "GET", headers: { cookie: cookie() }, url: `/?day=${today}` });
+  assert.equal(got.statusCode, 200);
+  assert.equal("counts" in got.json, false);
+  assert.equal(nOf(got.json, "strength", today), 1);
+
+  const botGet = await call({ method: "GET", headers: auth(), url: `/?day=${today}` });
+  assert.equal(botGet.statusCode, 200);
+  assert.equal(nOf(botGet.json, "strength", today), 1);
+  assert.deepEqual(botGet.json.counts.filter((c) => c.day === today && c.type === "strength"), [{ day: today, type: "strength", count: 1 }]);
+  assert.equal(botGet.json.week.strength, L.hWeek(botGet.json).strength);
+  const locked = await call({ method: "GET", headers: {} });
+  assert.equal(locked.statusCode, 401);
+  assert.equal(locked.json.error, "locked");
+  const badGet = await call({ method: "GET", headers: { authorization: "Bearer not-the-secret" } });
+  assert.equal(badGet.statusCode, 401);
+  assert.equal(badGet.json.error, "unauthorized");
+});
+
+test("a bot write into a week that has not rolled yet is what the rollover counts", async () => {
+  const prevMonday = L.hAdd(L.hMonday(today), -7);
+  const strengthDay = L.hAdd(prevMonday, 1), cardioDay = L.hAdd(prevMonday, 2);
+  await putJSON("health.json", { level: 1, weekStart: prevMonday, log: [], history: [] });
+  const r = await call({ method: "POST", headers: auth(), body: { logs: [
+    { day: strengthDay, type: "strength", count: 3 },
+    { day: cardioDay, type: "cardio", count: 1 }
+  ] } });
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.json.level, 2);
+  const saved = await getJSON("health.json");
+  assert.equal(saved.level, 2);
+  assert.equal(saved.weekStart, L.hMonday(today));
+  assert.equal(saved.history.at(-1).met, true);
+  assert.equal(nOf(saved, "strength", strengthDay), 3);
+  assert.equal(nOf(saved, "cardio", cardioDay), 1);
+
+  // current week, goal already met in the log: level does not move until that week ends
+  await putJSON("health.json", L.hNew(today));
+  const cur = await call({ method: "POST", headers: auth(), body: { logs: [
+    { day: today, type: "strength", count: 3 },
+    { day: today, type: "cardio", count: 1 }
+  ] } });
+  assert.equal(cur.json.level, 1);
+  assert.equal(L.hNums(await getJSON("health.json"), today).met, true);
+});
+
+test("a bot wake time is the same routine field Focus already checks", () => {
+  assert.equal(typeof L.hWake, "function");
+  assert.equal(L.hCfg().wakeBy, "06:45");
+  const mon = "2026-12-07";
+  let st = L.hWake(L.hNew(mon), mon, "06:30");
+  assert.equal(st.routine.days[mon].wake, "06:30");
+  const again = L.hWake(st, mon, "06:30");
+  assert.equal(again, st);
+  st = L.hWake(st, mon, "07:10");
+  assert.equal(st.routine.days[mon].wake, "06:30");
+  st = L.hWake(st, mon, "06:10");
+  assert.equal(st.routine.days[mon].wake, "06:10");
+  const hit = L.hFocus(st, mon, "12:00").list.find((x) => x.id === "wake");
+  assert.equal(hit.state, "hit");
+  assert.equal(hit.time, "06:10");
+  const late = L.hWake(L.hNew(mon), mon, "06:46");
+  assert.equal(L.hFocus(late, mon, "12:00").list.find((x) => x.id === "wake").state, "missed");
+  const onTime = L.hWake(L.hNew(mon), mon, "06:45");
+  assert.equal(L.hFocus(onTime, mon, "12:00").list.find((x) => x.id === "wake").state, "hit");
+  const withGym = L.hRecord(L.hNew(mon), "gym", boise(mon, "17:00"), TZ).st;
+  const kept = L.hWake(withGym, mon, "06:05");
+  assert.equal(kept.routine.days[mon].gym, withGym.routine.days[mon].gym);
+  assert.equal(kept.routine.days[mon].wake, "06:05");
+  assert.equal(kept.log.length, withGym.log.length);
+  assert.equal(L.hWake(st, mon, "6:30"), null);
+  assert.equal(L.hWake(st, mon, "06:60"), null);
+  const sat = "2026-12-12";
+  const weekend = L.hWake(L.hNew(sat), sat, "06:00");
+  assert.equal(weekend.routine.days[sat].wake, "06:00");
+  assert.equal(L.hFocus(weekend, sat, "12:00").list.find((x) => x.id === "wake").state, "off");
+});
+
+test("shortcut wake keeps the first stamp; the bot then keeps the earlier clock time", async () => {
+  const day = "2026-12-07";
+  let st = L.hRecord(L.hNew(day), "wake", boise(day, "07:10"), TZ).st;
+  const second = L.hRecord(st, "wake", boise(day, "06:20"), TZ);
+  assert.equal(second.time, "07:10");
+  assert.equal(second.st.routine.days[day].wake, "07:10");
+  assert.equal(second.st, st);
+
+  await putJSON("health.json", st);
+  const earlier = await call({ method: "POST", headers: auth(), body: { logs: [{ day, type: "wake", time: "06:20" }] } });
+  assert.equal(earlier.statusCode, 200);
+  assert.deepEqual(earlier.json.wakes, [{ day, type: "wake", time: "06:20" }]);
+  assert.equal((await getJSON("health.json")).routine.days[day].wake, "06:20");
+  const later = await call({ method: "POST", headers: auth(), body: { logs: [{ day, type: "wake", time: "06:50" }] } });
+  assert.deepEqual(later.json.wakes, [{ day, type: "wake", time: "06:20" }]);
+  assert.equal((await getJSON("health.json")).routine.days[day].wake, "06:20");
+
+  await putJSON("health.json", L.hNew(today));
+  const live = await callHook({ method: "POST", headers: { authorization: `Bearer ${HOOK}` }, body: { event: "Wake" } });
+  assert.equal(live.statusCode, 200);
+  assert.equal(live.json.event, "wake");
+  assert.equal(live.json.day, today);
+  assert.equal((await getJSON("health.json")).routine.days[today].wake, live.json.time);
+  const repeat = await callHook({ method: "POST", headers: { authorization: `Bearer ${HOOK}` }, body: { event: "wake" } });
+  assert.equal(repeat.json.time, live.json.time);
+  assert.equal((await getJSON("health.json")).routine.days[today].wake, live.json.time);
+
+  const seeded = L.hWake(L.hNew(today), today, "06:10");
+  await putJSON("health.json", seeded);
+  const after = await callHook({ method: "POST", headers: { authorization: `Bearer ${HOOK}` }, body: { event: "wake" } });
+  assert.equal(after.json.time, "06:10");
+  assert.equal((await getJSON("health.json")).routine.days[today].wake, "06:10");
+});
+
+test("POST /api/health accepts a wake time in logs, rejects a bad one, and does not duplicate", async () => {
+  await putJSON("health.json", L.hNew(today));
+  const both = await call({ method: "POST", headers: auth(), body: { logs: [
+    { day: today, type: "wake", time: "07:00" },
+    { day: today, type: "wake", time: "06:12", note: "scale" },
+    { day: today, type: "protein", count: 1 }
+  ] } });
+  assert.equal(both.statusCode, 200);
+  assert.deepEqual(both.json.wakes, [{ day: today, type: "wake", time: "06:12" }]);
+  assert.deepEqual(both.json.counts, [{ day: today, type: "protein", count: 1 }]);
+  const saved = await getJSON("health.json");
+  assert.equal(saved.routine.days[today].wake, "06:12");
+  assert.equal(saved.log.length, 1);
+  const replay = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "wake", time: "06:12" }] } });
+  assert.deepEqual(replay.json.wakes, [{ day: today, type: "wake", time: "06:12" }]);
+  assert.deepEqual((await getJSON("health.json")).routine, saved.routine);
+
+  const before = await getJSON("health.json");
+  for (const time of ["6:12", "06:60", "24:00", "06:12:00", "06:12am", ""]) {
+    const bad = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "wake", time }] } });
+    assert.equal(bad.statusCode, 400, time);
+  }
+  const missing = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "wake" }] } });
+  assert.equal(missing.statusCode, 400);
+  const mixed = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "strength", count: 1 }, { day: today, type: "wake", time: "25:00" }] } });
+  assert.equal(mixed.statusCode, 400);
+  assert.deepEqual(await getJSON("health.json"), before);
+  const old = await call({ method: "POST", headers: auth(), body: { logs: [{ day: L.hAdd(today, -36), type: "wake", time: "06:12" }] } });
+  assert.equal(old.statusCode, 400);
+});
+
+test.after(async () => { await rm(dir, { recursive: true, force: true }); });
