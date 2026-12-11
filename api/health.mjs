@@ -1,12 +1,88 @@
-import { hasSession, originInfo, readBody, send } from "./_lib/core.mjs";
+import { bearerOk, hasSession, originInfo, readBody, send } from "./_lib/core.mjs";
 import { getJSON, putJSON } from "./_lib/store.mjs";
 import L from "../lib.js"; // shared pure rollover/caps logic (same file the browser runs)
 
+const TZ = "America/Boise"; // same zone the phone hook stamps; a bot day is that calendar
 const load = async (today) => L.hRollover(await getJSON("health.json"), today);
 // write only when a week actually rolled over: saves storage writes and stops a stale read overwriting a fresh log
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const bearer = (req) => req.headers.authorization || "";
+
+// Bot body: {"logs":[
+//   {"day":"YYYY-MM-DD","type":"strength|cardio|protein|creatine","count":N},
+//   {"day":"YYYY-MM-DD","type":"wake","time":"HH:MM"}]}
+// count SETS that day's total (0 clears, clamped by hLog's cap). wake sets routine.days[day].wake
+// (the Shortcut field). A time already stored is kept when it is earlier. Extra fields are dropped.
+// A bad type, count, time, or a day outside today-35..today rejects the whole body.
+const WAKE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+function cleanLogs(j, today) {
+  if (!j || typeof j !== "object" || Array.isArray(j) || !Array.isArray(j.logs)) return { error: "bad shape" };
+  if (j.logs.length > 40) return { error: "too many" };
+  const oldest = L.hAdd(today, -35), out = [];
+  for (const e of j.logs) {
+    if (!e || typeof e !== "object" || Array.isArray(e)) return { error: "bad log" };
+    if (!L.hValidDay(e.day) || e.day < oldest || e.day > today) return { error: "bad day" };
+    if (e.type === "wake") {
+      if (typeof e.time !== "string" || !WAKE_TIME.test(e.time)) return { error: "bad time" };
+      out.push({ day: e.day, type: "wake", time: e.time });
+      continue;
+    }
+    if (!L.hTYPES.includes(e.type)) return { error: "bad type" };
+    if (!Number.isInteger(e.count) || e.count < 0) return { error: "bad count" };
+    out.push({ day: e.day, type: e.type, count: e.count });
+  }
+  return { value: out };
+}
+function collapse(logs) {
+  const m = new Map();
+  for (const e of logs) {
+    const k = e.day + "|" + e.type, prev = m.get(k);
+    if (!prev) m.set(k, e);
+    else if (e.type === "wake") { if (e.time < prev.time) m.set(k, e); } // earlier clock time, not the last row
+    else m.set(k, e); // counts: last row wins
+  }
+  return [...m.values()];
+}
+function countsOf(st) {
+  const m = new Map();
+  for (const e of st.log || []) m.set(e.day + "|" + e.type, (m.get(e.day + "|" + e.type) || 0) + 1);
+  return [...m].map(([k, count]) => { const [day, type] = k.split("|"); return { day, type, count }; });
+}
 
 export default async function handler(req, res) {
+  if (bearer(req)) { // a present Authorization is the bot, right or wrong; it never falls through to the session
+    if (!bearerOk(req, process.env.BOT_SECRET)) return send(res, 401, { error: "unauthorized" });
+    const today = L.hZone(Date.now(), TZ).day;
+    if (req.method === "GET") {
+      const raw = await getJSON("health.json"), st = L.hRollover(raw, today); if (!same(raw, st)) await putJSON("health.json", st);
+      return send(res, 200, { ...st, counts: countsOf(st), week: L.hWeek(st) });
+    }
+    if (req.method !== "POST") return send(res, 405, { error: "method" });
+    const b = await readBody(req, 8 * 1024);
+    if (b.tooBig) return send(res, 413, { error: "too large" });
+    if (b.bad) return send(res, 400, { error: "bad json" });
+    const c = cleanLogs(b.json, today);
+    if (c.error) return send(res, 400, { error: c.error });
+    const raw = await getJSON("health.json");
+    let st = raw && typeof raw.level === "number" && Array.isArray(raw.log) ? raw : L.hNew(today);
+    const iso = new Date().toISOString(), rows = collapse(c.value), counts = [], wakes = [];
+    for (const e of rows) {
+      if (e.type === "wake") {
+        const next = L.hWake(st, e.day, e.time);
+        if (!next) return send(res, 400, { error: "bad time" });
+        st = next;
+        wakes.push({ day: e.day, type: "wake", time: st.routine.days[e.day].wake });
+        continue;
+      }
+      const next = L.hSet(st, e.type, e.day, e.count, iso);
+      if (!next) return send(res, 400, { error: "bad log" });
+      st = next;
+      counts.push({ day: e.day, type: e.type, count: st.log.filter((x) => x.day === e.day && x.type === e.type).length });
+    }
+    st = L.hRollover(st, today); // after the writes, so a week that has not rolled yet counts them
+    if (!same(raw, st)) await putJSON("health.json", st);
+    return send(res, 200, { ok: true, level: st.level, counts, wakes });
+  }
   if (req.method === "GET") { // owner only; ?day=YYYY-MM-DD is the device's local day
     if (!hasSession(req)) return send(res, 401, { error: "locked" });
     const today = L.hToday(req.query?.day || new URL(req.url || "/", "http://x").searchParams.get("day"));
