@@ -15,6 +15,7 @@ const bearer = (req) => req.headers.authorization || "";
 // count SETS that day's total (0 clears, clamped by hLog's cap). wake sets routine.days[day].wake
 // (the Shortcut field). A time already stored is kept when it is earlier. Extra fields are dropped.
 // A bad type, count, time, or a day outside today-35..today rejects the whole body.
+// protein stays this daily log (135–150 g). The phone stack event writes creatine only.
 const WAKE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 function cleanLogs(j, today) {
   if (!j || typeof j !== "object" || Array.isArray(j) || !Array.isArray(j.logs)) return { error: "bad shape" };
