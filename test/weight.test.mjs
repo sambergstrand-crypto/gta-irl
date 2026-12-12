@@ -1,6 +1,6 @@
 // Morning weigh-ins. Run: node --test test/weight.test.mjs
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -19,7 +19,8 @@ process.env.HOOK_SECRET = "hook-secret-0123456789abcdefEXTRA";
 
 const { signValue } = await import("../api/_lib/core.mjs");
 const { getJSON, putJSON } = await import("../api/_lib/store.mjs");
-const { default: weight } = await import("../api/weight.mjs");
+const { default: weight } = await import("../api/_lib/weight.mjs");
+const { default: health } = await import("../api/health.mjs");
 const L = require("../lib.js");
 
 const BOT = process.env.BOT_SECRET;
@@ -33,6 +34,11 @@ function res() {
 async function call(req) {
   const r = res();
   await weight(req, r);
+  return r;
+}
+async function callHealth(req) {
+  const r = res();
+  await health(req, r);
   return r;
 }
 const bot = () => ({ authorization: `Bearer ${BOT}` });
@@ -237,6 +243,25 @@ test.describe("POST and GET /api/weight", { concurrency: false }, () => {
     assert.equal(got.json.entries[1].body_fat_pct, 18);
     assert.equal(got.json.entries.some((e) => e.day === L.hAdd(today, -200)), false);
     assert.equal("ok" in got.json, false);
+  });
+
+  test("the public /api/weight path is a rewrite onto health, not a 13th function", async () => {
+    const vercel = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+    assert.deepEqual(vercel.rewrites, [{ source: "/api/weight", destination: "/api/health?route=weight" }]);
+    await putJSON("weight.json", null);
+    await putJSON("health.json", L.hNew(today));
+    const posted = await callHealth({ method: "POST", headers: hook(), url: "/api/health?route=weight", query: { route: "weight" }, body: body(today, { time: "06:10", weight_lb: 187 }) });
+    assert.equal(posted.statusCode, 200);
+    assert.equal(posted.json.ok, true);
+    assert.equal(posted.json.wakeRecorded, true);
+    assert.equal((await getJSON("health.json")).routine.days[today].wake, "06:10");
+    const listed = await callHealth({ method: "GET", headers: bot(), url: "/api/weight", query: { route: "weight" } });
+    assert.equal(listed.statusCode, 200);
+    assert.equal(listed.json.entries.at(-1).weight_lb, 187);
+    const stillHealth = await callHealth({ method: "GET", headers: bot(), url: `/?day=${today}`, query: { day: today } });
+    assert.equal(stillHealth.statusCode, 200);
+    assert.equal("entries" in stillHealth.json, false);
+    assert.equal(stillHealth.json.routine.days[today].wake, "06:10");
   });
 });
 

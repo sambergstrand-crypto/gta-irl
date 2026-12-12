@@ -1,4 +1,4 @@
-{"headers":[{"source":"/(.*)","headers":[
+{"rewrites":[{"source":"/api/weight","destination":"/api/health?route=weight"}],"headers":[{"source":"/(.*)","headers":[
  {"key":"X-Content-Type-Options","value":"nosniff"},
  {"key":"Referrer-Policy","value":"no-referrer"},
  {"key":"Content-Security-Policy","value":"frame-ancestors 'none'"}]}]}

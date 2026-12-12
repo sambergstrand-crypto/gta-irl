@@ -1,6 +1,6 @@
-import { bearerOk, readBody, send } from "./_lib/core.mjs";
-import { getJSON, putJSON } from "./_lib/store.mjs";
-import L from "../lib.js";
+import { bearerOk, readBody, send } from "./core.mjs";
+import { getJSON, putJSON } from "./store.mjs";
+import L from "../../lib.js";
 
 const TZ = "America/Boise"; // same zone the phone hook stamps; day and time are that clock
 const KEEP = 180; // newest calendar days through today, one row per day
@@ -59,6 +59,15 @@ function kept(entries, today) {
   return entries.filter((e) => e.day >= oldest && e.day <= today).slice(-KEEP);
 }
 const postOk = (req) => bearerOk(req, process.env.BOT_SECRET) || bearerOk(req, process.env.HOOK_SECRET);
+
+// Hobby allows 12 functions, and api/ already has 12. /api/weight is a rewrite onto /api/health
+// (vercel.json), which calls this. A direct /api/weight path counts too, in case the rewrite is not applied.
+export function isWeightRequest(req) {
+  if (req?.query?.route === "weight") return true;
+  let u;
+  try { u = new URL(req?.url || "/", "http://x"); } catch { return false; }
+  return u.pathname === "/api/weight" || u.pathname === "/weight" || u.searchParams.get("route") === "weight";
+}
 
 export default async function handler(req, res) {
   const today = L.hZone(Date.now(), TZ).day;
