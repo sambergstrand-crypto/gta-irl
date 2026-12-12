@@ -422,12 +422,12 @@ const hAll=()=>{const t=day0(),s=hRollover(HS,t),d=new Date();return{n:hNums(s,t
 function healthBlock(){const t=day0(),n=hNums(hRollover(HS,t),t),td=ty=>HS.log.some(e=>e.type===ty&&e.day===t),
   und=ty=>td(ty)?`<button class="gu" data-u="${ty}">Undo</button>`:"",
   SV={protein:'<svg viewBox="0 0 24 24"><path fill="#fff" d="M12 3C8 9 6 12 6 15a6 6 0 0 0 12 0c0-3-2-6-6-12z"/></svg>',creatine:'<svg viewBox="0 0 24 24"><path fill="#fff" d="M9 3h6v2l-1 .5V10l5 8a2 2 0 0 1-1.700 3H6.700A2 2 0 0 1 5 18l5-8V5.500L9 5z"/></svg>'},
-  stk=td("protein")&&td("creatine"),fo=hAll().f,
+  stk=td("creatine"),fo=hAll().f,
   sm=(ty,lab,col)=>gcard(col,td(ty)?1:0,SV[ty],lab,td(ty)?"Logged today":"Tap to log today",{sm:1,tap:1,on:td(ty),attr:`data-h="${ty}"`});
   return `<div class="gl">`+gcard("#FF6FB5",n.healthPct,`<u>${HS.level}</u>`,"LEVEL "+HS.level,n.met?"Goal met, level up Sunday night":n.toGo+" to go, "+n.daysLeft+(n.daysLeft===1?" day":" days")+" left")
   +gcard("#C86BFF",Math.min(1,n.strength/3),GI("dumbbell"),"STRENGTH",n.strength>=3?"Done for the week":n.strength+" of 3 this week",{tap:1,on:n.strength>=3,attr:'data-s="strength"',extra:und("strength")})
   +gcard("#4FD8F0",Math.min(1,n.cardio),GI("heart"),"CARDIO",n.cardio>=1?"Done for the week":"0 of 1 this week",{tap:1,on:n.cardio>=1,attr:'data-s="cardio"',extra:und("cardio")})
-  +gcard("#8FE8D2",stk?1:0,SV.protein,"MORNING STACK",stk?"Logged today":"Protein + creatine",{tap:1,on:stk,attr:'data-st="1"'})
+  +gcard("#8FE8D2",stk?1:0,SV.creatine,"MORNING STACK",stk?"Logged today":"5 g creatine",{tap:1,on:stk,attr:'data-st="1"'})
   +`</div>`}
 /* ---- mission card (anchored to the mission's pin) ---- */
 let cardMk=null,cardEl=null,cardWired=false;
@@ -551,7 +551,7 @@ function renderUI(){
   ui.querySelectorAll(".m").forEach(e=>e.onclick=()=>{tab="map";renderUI();showCard(+e.dataset.i)});
   ui.querySelectorAll("[data-h]").forEach(e=>e.onclick=()=>hAct(e.classList.contains("on")?"undo":"log",e.dataset.h));
   ui.querySelectorAll("[data-u]").forEach(e=>e.onclick=ev=>{ev.stopPropagation();hAct("undo",e.dataset.u)});
-  ui.querySelectorAll("[data-st]").forEach(e=>e.onclick=()=>{const on=td2("protein")&&td2("creatine");for(const ty of["protein","creatine"])if(on||!td2(ty))hAct(on?"undo":"log",ty)});
+  ui.querySelectorAll("[data-st]").forEach(e=>e.onclick=()=>hAct(td2("creatine")?"undo":"log","creatine"));
   ui.querySelectorAll("[data-s]").forEach(e=>e.onclick=()=>hAct("log",e.dataset.s));
   ui.querySelectorAll(".ck").forEach(e=>e.onclick=ev=>{ev.stopPropagation();const m=DATA.missions[+e.dataset.k];setDone(+e.dataset.k,!m.done)});
   $("#pill").onclick=()=>{hideCard();tab="map";renderUI();showCard(DATA.missions.indexOf(curM()))};

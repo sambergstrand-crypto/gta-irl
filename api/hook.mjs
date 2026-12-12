@@ -6,6 +6,7 @@ const TZ = "America/Boise"; // owner's zone: the server stamps the time, the pho
 const OK = (v, lim) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= lim;
 
 // iPhone Shortcuts automations: POST {event: wake|gym|bed|stack|car, lat?, lon?} with Bearer HOOK_SECRET.
+// stack logs 5 g creatine only. Protein is a separate /api/health log.
 export default async function handler(req, res) {
   if (req.method !== "POST") return send(res, 405, { error: "method" });
   const secret = process.env.HOOK_SECRET;

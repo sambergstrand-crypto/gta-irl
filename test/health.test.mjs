@@ -1,6 +1,6 @@
 // Health bot writes + Saturday Zone 2. Run: node --test test/health.test.mjs
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -352,6 +352,88 @@ test("POST /api/health accepts a wake time in logs, rejects a bad one, and does 
   assert.deepEqual(await getJSON("health.json"), before);
   const old = await call({ method: "POST", headers: auth(), body: { logs: [{ day: L.hAdd(today, -36), type: "wake", time: "06:12" }] } });
   assert.equal(old.statusCode, 400);
+});
+
+test("Morning Stack is the creatine log only", () => {
+  const day = "2026-12-10", prev = "2026-12-09";
+  const rec = L.hRecord(L.hNew(day), "stack", boise(day, "07:15"), TZ);
+  assert.equal(nOf(rec.st, "creatine", day), 1);
+  assert.equal(nOf(rec.st, "protein", day), 0);
+  const replay = L.hRecord(rec.st, "stack", boise(day, "08:00"), TZ);
+  assert.equal(replay.st, rec.st);
+  assert.equal(nOf(replay.st, "creatine", day), 1);
+
+  const hadProtein = L.hLog(L.hNew(day), "protein", day);
+  const after = L.hRecord(hadProtein, "stack", boise(day, "07:15"), TZ);
+  assert.equal(nOf(after.st, "protein", day), 1);
+  assert.equal(nOf(after.st, "creatine", day), 1);
+
+  const focus = (st, today) => L.hFocus(st, today, "12:00");
+  assert.equal(focus(rec.st, day).list.find((x) => x.id === "stack").state, "hit");
+  assert.equal(focus(hadProtein, day).list.find((x) => x.id === "stack").state, "pending");
+  const yCreatine = L.hLog(L.hNew(day), "creatine", prev);
+  const yProtein = L.hLog(L.hNew(day), "protein", prev);
+  const yBoth = L.hLog(yCreatine, "protein", prev);
+  assert.equal(focus(yCreatine, day).by.stack.hit, 1);
+  assert.equal(focus(yProtein, day).by.stack.hit, 0);
+  assert.equal(focus(yBoth, day).by.stack.hit, 1);
+
+  assert.equal(L.hStamina(yCreatine, day, 0).start, 100);
+  assert.equal(L.hStamina(yProtein, day, 0).start, 90);
+  assert.equal(L.hStamina(yBoth, day, 0).start, 100);
+  assert.equal(L.hStamina(L.hNew(day), day, 0).start, 90);
+  assert.equal(L.hStamina(yCreatine, day, 0).parts[0].label, "Started the day at 100%");
+  assert.equal(L.hStamina(L.hNew(day), day, 0).parts[0].label, "Started the day at 90% (no Morning Stack yesterday)");
+
+  const part = (st, name) => L.hRecoveryParts(st, day).parts.find((p) => p.label.startsWith(name));
+  assert.equal(part(hadProtein, "Protein").delta, 5);
+  assert.equal(part(hadProtein, "Creatine").delta, 0);
+  assert.equal(part(rec.st, "Protein").delta, 0);
+  assert.equal(part(rec.st, "Creatine").delta, 3.5);
+  assert.equal(part(L.hNew(day), "Base").delta, 40);
+  assert.equal(L.hStrengthParts(rec.st, day).parts[1].label, "Creatine 1 of the last 7 days");
+});
+
+test("Morning Stack card copy and tap are creatine only", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const line = (s) => app.split("\n").find((l) => l.includes(s));
+  const card = line("MORNING STACK");
+  assert.match(card, /SV\.creatine/);
+  assert.match(card, /5 g creatine/);
+  assert.equal(card.includes("protein"), false);
+  assert.equal(app.includes("Protein + creatine"), false);
+  const stk = line("stk=");
+  assert.match(stk, /td\("creatine"\)/);
+  assert.equal(/td\("protein"\)/.test(stk), false);
+  const tap = line("[data-st]");
+  assert.match(tap, /"creatine"/);
+  assert.equal(tap.includes("protein"), false);
+});
+
+test("phone stack logs creatine only; a bot protein write stays separate", async () => {
+  await putJSON("health.json", L.hNew(today));
+  const stack = await callHook({ method: "POST", headers: { authorization: `Bearer ${HOOK}` }, body: { event: "Stack" } });
+  assert.equal(stack.statusCode, 200);
+  assert.equal(stack.json.event, "stack");
+  assert.equal(stack.json.day, today);
+  let saved = await getJSON("health.json");
+  assert.equal(nOf(saved, "creatine", today), 1);
+  assert.equal(nOf(saved, "protein", today), 0);
+  const again = await callHook({ method: "POST", headers: { authorization: `Bearer ${HOOK}` }, body: { event: "stack" } });
+  assert.equal(again.statusCode, 200);
+  assert.equal(nOf(await getJSON("health.json"), "creatine", today), 1);
+
+  const protein = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "protein", count: 1 }] } });
+  assert.equal(protein.statusCode, 200);
+  assert.deepEqual(protein.json.counts, [{ day: today, type: "protein", count: 1 }]);
+  saved = await getJSON("health.json");
+  assert.equal(nOf(saved, "protein", today), 1);
+  assert.equal(nOf(saved, "creatine", today), 1);
+
+  const cleared = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "protein", count: 0 }] } });
+  assert.equal(cleared.statusCode, 200);
+  assert.equal(nOf(await getJSON("health.json"), "protein", today), 0);
+  assert.equal(nOf(await getJSON("health.json"), "creatine", today), 1);
 });
 
 test.after(async () => { await rm(dir, { recursive: true, force: true }); });

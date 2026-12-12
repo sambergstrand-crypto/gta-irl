@@ -109,7 +109,7 @@ function hZone(ms,tz){const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA"
 function hRecord(st,ev,ms,tz){if(!["wake","gym","bed","stack"].includes(ev))return null;
   const z=hZone(ms,tz);let day=z.day,time=z.time;if(ev==="bed"&&time<"04:00"){day=hAdd(day,-1);time=String(+time.slice(0,2)+24)+time.slice(2)}
   const iso=new Date(ms).toISOString();let s=st;
-  if(ev==="stack"){for(const ty of["protein","creatine"])s=hLog(s,ty,day,iso)||s;return{st:s,day,time}}
+  if(ev==="stack"){s=hLog(s,"creatine",day,iso)||s;return{st:s,day,time}} // 5 g creatine in morning water; protein (135–150 g) stays its own log
   const days={...(s.routine&&s.routine.days)},d={...days[day]};
   if(d[ev])return{st:s,day,time:d[ev]};
   d[ev]=time;days[day]=d;s={...s,routine:{...s.routine,days}};
@@ -123,7 +123,7 @@ function hFocus(st,today,now){const c=hCfg(st.routine),D=(st.routine&&st.routine
       if(isT)list.push({id,label,state:s,...(ev[id]?{time:ev[id]}:{})})};
     chk("wake","Wake",c.wakeDays.includes(dw),ev.wake&&ev.wake<=c.wakeBy,!!ev.wake,c.wakeBy);
     chk("gym","Gym",c.gymDays.includes(dw),ev.gym||has("strength"),false,null); // any arrival time counts; today stays pending until the day ends
-    chk("stack","Stack",true,has("protein")&&has("creatine"),false,null);
+    chk("stack","Stack",true,has("creatine"),false,null); // Morning Stack is the creatine log, not the protein target
     chk("bed","Bed",c.bedDays.includes(dw),ev.bed&&ev.bed<=c.bedBy,!!ev.bed,c.bedBy)}
   return{focusPct:tot?hit/tot:.5,hit,tot,list,by:bt}}
 /* returns the new state, or null when refused (bad type/day, per-day cap) */
@@ -147,12 +147,13 @@ const hR1=n=>Math.round(n*10)/10;
 /* each stat returns {pct (0..1), parts:[{label,delta}]} where delta is in percentage points and the parts add up to pct*100 (a final "Capped" part covers any clamp) */
 function hStrengthParts(st,today){const w=hWeek(st),s=Math.min(3,w.strength),cr=hDays7(st,today,"creatine"),parts=[{label:s+" of 3 strength workouts this week",delta:s/3*80},{label:"Creatine "+cr+" of the last 7 days",delta:cr/7*20}];
   return{pct:(s/3*80+cr/7*20)/100,parts}}
+/* protein days are the separate 135–150 g target. Creatine days are Morning Stack. Neither replaces the other. */
 function hRecoveryParts(st,today){const pr=hDays7(st,today,"protein"),cr=hDays7(st,today,"creatine"),parts=[{label:"Base",delta:40},{label:"Protein "+pr+" of the last 7 days",delta:pr*5},{label:"Creatine "+cr+" of the last 7 days",delta:cr*3.5}],sum=40+pr*5+cr*3.5;
   if(sum>100)parts.push({label:"Capped",delta:100-sum});return{pct:Math.min(100,sum)/100,parts}}
 function hFocusParts(st,today,now){const f=hFocus(st,today,now),N={wake:"Wake",gym:"Gym",stack:"Morning Stack",bed:"Bed"};
   return{pct:f.focusPct,hit:f.hit,tot:f.tot,parts:["wake","gym","stack","bed"].map(id=>({label:N[id],hit:f.by[id].hit,tot:f.by[id].tot,pending:f.list.some(x=>x.id===id&&x.state==="pending")}))}}
-/* daily energy: starts 100 (90 if yesterday's Morning Stack was missed), -8 per done mission, -20 per strength/cardio workout logged today, floor 10 */
-function hStamina(st,today,doneMissions){const y=hAdd(today,-1),has=(ty,d)=>st.log.some(e=>e.type===ty&&e.day===d),start=has("protein",y)&&has("creatine",y)?100:90,
+/* daily energy: starts 100 (90 if yesterday's Morning Stack — creatine — was missed), -8 per done mission, -20 per strength/cardio workout logged today, floor 10 */
+function hStamina(st,today,doneMissions){const y=hAdd(today,-1),has=(ty,d)=>st.log.some(e=>e.type===ty&&e.day===d),start=has("creatine",y)?100:90,
   missions=Math.max(0,doneMissions|0),workouts=st.log.filter(e=>e.day===today&&(e.type==="strength"||e.type==="cardio")).length,
   parts=[{label:start===100?"Started the day at 100%":"Started the day at 90% (no Morning Stack yesterday)",delta:start}];
   if(missions)parts.push({label:missions+(missions===1?" mission done":" missions done"),delta:-8*missions});
