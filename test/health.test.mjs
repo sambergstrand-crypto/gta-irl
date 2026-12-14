@@ -436,4 +436,150 @@ test("phone stack logs creatine only; a bot protein write stays separate", async
   assert.equal(nOf(await getJSON("health.json"), "creatine", today), 1);
 });
 
+const VAC = { start: "2026-12-14", end: "2026-12-20" };
+const withVac = (st, v = VAC) => ({ ...st, vacation: v });
+
+test("a vacation week freezes level, then the next week resumes", () => {
+  const frozen = withVac({ ...L.hNew("2026-12-14"), level: 5 });
+  const held = L.hRollover(frozen, "2026-12-21");
+  assert.equal(held.level, 5);
+  assert.equal(held.weekStart, "2026-12-21");
+  assert.equal(held.history.at(-1).paused, true);
+  assert.equal(held.history.at(-1).met, false);
+  assert.deepEqual(held.vacation, VAC);
+  assert.equal(L.hRollover({ ...L.hNew("2026-12-14"), level: 5 }, "2026-12-21").level, 4);
+
+  // workouts logged during the paused week do not grant a level either
+  let worked = L.hSet(frozen, "strength", "2026-12-14", 3, "2026-12-14T18:00:00.000Z");
+  worked = L.hSet(worked, "cardio", "2026-12-19", 1, "2026-12-19T18:00:00.000Z");
+  assert.equal(L.hRollover(worked, "2026-12-21").level, 5);
+
+  const resumed = L.hRollover(held, "2026-12-28");
+  assert.equal(resumed.level, 4);
+  assert.equal(resumed.history.at(-1).paused, undefined);
+  assert.equal(resumed.history.at(-1).met, false);
+  assert.equal(L.hNums(resumed, "2026-12-21").paused, false);
+  assert.equal(L.hNums(resumed, "2026-12-21").met, false);
+  assert.equal(L.hNums(resumed, "2026-12-21").toGo, 4);
+
+  // the week before and the week after still move level; the vacation week does not
+  const span = L.hRollover(withVac({ ...L.hNew("2026-12-07"), level: 5 }), "2026-12-28");
+  assert.equal(span.level, 3);
+  assert.equal(L.hRollover({ ...L.hNew("2026-12-07"), level: 5 }, "2026-12-28").level, 2);
+});
+
+test("vacation waives covered gym slots and keeps workouts already logged", () => {
+  let kept = L.hLog(L.hNew("2026-12-07"), "strength", "2026-12-07");
+  kept = withVac(kept, { start: "2026-12-08", end: "2026-12-13" });
+  kept.level = 2;
+  const up = L.hRollover(kept, "2026-12-14");
+  assert.equal(up.level, 3);
+  assert.equal(up.history.at(-1).met, true);
+  assert.equal(up.history.at(-1).paused, undefined);
+
+  const missed = L.hRollover(withVac({ ...L.hNew("2026-12-07"), level: 2 }, { start: "2026-12-08", end: "2026-12-13" }), "2026-12-14");
+  assert.equal(missed.level, 1);
+
+  const n = L.hNums(withVac(L.hNew("2026-12-14")), "2026-12-16");
+  assert.equal(n.paused, true);
+  assert.equal(n.met, true);
+  assert.equal(n.toGo, 0);
+  assert.equal(n.healthPct, 0);
+  assert.equal(n.strengthNeed, 0);
+  assert.equal(n.cardioNeed, 0);
+});
+
+test("paused days drop out of focus, stamina, and rolling creatine windows", () => {
+  const today = "2026-12-17";
+  const st = withVac(L.hNew(today));
+  const focus = L.hFocus(st, today, "12:00");
+  const bare = L.hFocus(L.hNew(today), today, "12:00");
+  assert.equal(focus.by.stack.tot, 3);
+  assert.equal(bare.by.stack.tot, 6);
+  assert.equal(focus.by.gym.tot, 1);
+  assert.equal(bare.by.gym.tot, 3);
+  assert.equal(focus.by.wake.tot, bare.by.wake.tot);
+  assert.equal(focus.by.wake.tot > 0, true);
+
+  const mon = L.hFocus(withVac(L.hNew("2026-12-14")), "2026-12-14", "12:00").list;
+  assert.equal(mon.find((x) => x.id === "gym").state, "off");
+  assert.equal(mon.find((x) => x.id === "stack").state, "off");
+  assert.equal(mon.find((x) => x.id === "wake").state, "missed");
+
+  const tue = withVac(L.hNew("2026-12-15"));
+  assert.equal(L.hStamina(tue, "2026-12-15", 0).start, 100);
+  assert.equal(L.hStamina(tue, "2026-12-15", 0).parts[0].label, "Started the day at 100%");
+  assert.equal(L.hStamina(L.hNew("2026-12-15"), "2026-12-15", 0).start, 90);
+
+  let prior = L.hNew(today);
+  for (const d of ["2026-12-11", "2026-12-12", "2026-12-13"]) prior = L.hLog(prior, "creatine", d);
+  const plain = L.hStrengthParts(prior, today).parts[1].delta;
+  const covered = withVac(prior);
+  assert.equal(L.hStrengthParts(covered, today).parts[1].delta, 20);
+  assert.ok(plain < 20);
+  assert.equal(L.hRecoveryParts(covered, today).parts.find((p) => p.label.startsWith("Creatine")).delta, 24.5);
+  assert.equal(L.hRecoveryParts(covered, today).parts.find((p) => p.label.startsWith("Protein")).delta, 0);
+
+  const all = withVac(L.hNew("2026-12-20"));
+  assert.equal(L.hStrengthParts(all, "2026-12-20").parts[0].label, "Strength paused");
+  assert.equal(L.hStrengthParts(all, "2026-12-20").parts[1].label, "Creatine paused");
+  assert.equal(L.hStrengthParts(all, "2026-12-20").parts[1].delta, 20);
+  assert.equal(L.hRecoveryParts(all, "2026-12-20").parts.find((p) => p.label.startsWith("Creatine")).delta, 24.5);
+
+  const back = withVac(L.hNew("2026-12-21"));
+  assert.equal(L.hStrengthParts(back, "2026-12-21").parts[1].delta, 0);
+  assert.equal(L.hStamina(back, "2026-12-21", 0).start, 100);
+  assert.equal(L.hStamina(withVac(L.hNew("2026-12-22")), "2026-12-22", 0).start, 90);
+  assert.equal(L.hTYPES.includes("walk"), false);
+});
+
+test("bot sets and clears vacation on /api/health without changing log writes", async () => {
+  await putJSON("health.json", L.hNew(today));
+  const denied = await call({ method: "POST", headers: {}, body: { vacation: VAC } });
+  assert.equal(denied.statusCode, 401);
+  const wrong = await call({ method: "POST", headers: { authorization: "Bearer not-the-secret" }, body: { vacation: VAC } });
+  assert.equal(wrong.statusCode, 401);
+  assert.equal((await getJSON("health.json")).vacation, undefined);
+
+  const set = await call({ method: "POST", headers: auth(), body: { vacation: { ...VAC, note: "drop me" } } });
+  assert.equal(set.statusCode, 200);
+  assert.equal(set.json.ok, true);
+  assert.deepEqual(set.json.vacation, VAC);
+  assert.deepEqual((await getJSON("health.json")).vacation, VAC);
+
+  const logged = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "protein", count: 1 }] } });
+  assert.equal(logged.statusCode, 200);
+  assert.equal(nOf(await getJSON("health.json"), "protein", today), 1);
+  assert.deepEqual((await getJSON("health.json")).vacation, VAC);
+
+  const got = await call({ method: "GET", headers: auth() });
+  assert.deepEqual(got.json.vacation, VAC);
+  const owner = await call({ method: "GET", headers: { cookie: cookie() }, url: `/?day=${today}` });
+  assert.deepEqual(owner.json.vacation, VAC);
+
+  for (const vacation of [{ start: "2026-12-20", end: "2026-12-14" }, { start: "2020-01-01", end: "2026-12-20" }, {}, "2026-12-14", { start: "2026-12-14" }]) {
+    const bad = await call({ method: "POST", headers: auth(), body: { vacation } });
+    assert.equal(bad.statusCode, 400, JSON.stringify(vacation));
+  }
+  assert.deepEqual((await getJSON("health.json")).vacation, VAC);
+
+  const cleared = await call({ method: "POST", headers: auth(), body: { vacation: null, logs: [{ day: today, type: "protein", count: 0 }] } });
+  assert.equal(cleared.statusCode, 200);
+  assert.equal(cleared.json.vacation, null);
+  assert.equal(nOf(await getJSON("health.json"), "protein", today), 0);
+  assert.equal((await getJSON("health.json")).vacation, undefined);
+});
+
+test("gym and Morning Stack cards can say paused, and walks stay unsupported", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const line = (s) => app.split("\n").find((l) => l.includes(s));
+  assert.match(line('P="Paused, vacation"'), /Paused, vacation/);
+  assert.match(line('"LEVEL "'), /n\.paused\?P/);
+  assert.match(line("STRENGTH"), /sp\?P/);
+  assert.match(line("CARDIO"), /cp\?P/);
+  assert.match(line("MORNING STACK"), /vac\?P/);
+  assert.match(line("MORNING STACK"), /5 g creatine/);
+  assert.equal(app.includes("walk"), false);
+});
+
 test.after(async () => { await rm(dir, { recursive: true, force: true }); });

@@ -92,13 +92,27 @@ const hValidDay=d=>typeof d==="string"&&DAYRE.test(d)&&hStr(hUtc(d))===d;
 function hToday(param,nowMs){const s=hStr(nowMs==null?Date.now():nowMs);return hValidDay(param)&&Math.abs(hUtc(param)-hUtc(s))<=2*864e5?param:s}
 const hNew=today=>({level:1,weekStart:hMonday(today),log:[],history:[]});
 const hCount=(log,type,from,to)=>log.filter(e=>e.type===type&&e.day>=from&&e.day<=to).length;
+function hVac(st,day){const v=st&&st.vacation;return !!(v&&hValidDay(day)&&hValidDay(v.start)&&hValidDay(v.end)&&v.start<=v.end&&day>=v.start&&day<=v.end)}
+/* null clears. Inclusive range, 400 days max. null return = refused. */
+function hVacSet(st,v){if(!st||typeof st.level!=="number"||!Array.isArray(st.log))return null;
+  if(v==null){if(!st.vacation)return st;const n={...st};delete n.vacation;return n}
+  if(typeof v!=="object"||Array.isArray(v)||!hValidDay(v.start)||!hValidDay(v.end)||v.start>v.end||(hUtc(v.end)-hUtc(v.start))/864e5>400)return null;
+  if(st.vacation&&st.vacation.start===v.start&&st.vacation.end===v.end&&Object.keys(st.vacation).length===2)return st;
+  return{...st,vacation:{start:v.start,end:v.end}}}
 function hWeek(st){const e=hAdd(st.weekStart,6);return{strength:hCount(st.log,"strength",st.weekStart,e),cardio:hCount(st.log,"cardio",st.weekStart,e)}}
-/* close every finished week: goal met (3 strength + 1 cardio) = +1 level, else -1 (min 1). Pure: returns a new state. */
+/* strength slots are the Focus gym days (Mon/Wed/Fri). Saturday is the cardio slot. A slot on a vacation day is waived; a week with none left does not move level. */
+function hWeekNeed(st,ws){const strengthNeed=hCfg(st&&st.routine).gymDays.filter(d=>!hVac(st,hAdd(ws,d))).length,cardioNeed=hVac(st,hAdd(ws,5))?0:1;
+  return{strengthNeed,cardioNeed,paused:!strengthNeed&&!cardioNeed}}
+/* close every finished week: goal met = +1 level, else -1 (min 1). A paused week stays put. Pure: returns a new state. */
 function hRollover(st,today){
   if(!st||typeof st.level!=="number")return hNew(today);
-  let s={level:st.level,weekStart:st.weekStart,log:st.log.slice(),history:st.history.slice()};if(st.routine)s.routine=st.routine;const cur=hMonday(today);
-  while(s.weekStart<cur){const e=hAdd(s.weekStart,6),str=hCount(s.log,"strength",s.weekStart,e),car=hCount(s.log,"cardio",s.weekStart,e),met=str>=3&&car>=1;
-    s.level=met?s.level+1:Math.max(1,s.level-1);s.history.push({weekStart:s.weekStart,strength:Math.min(3,str),cardio:Math.min(1,car),met,levelAfter:s.level});s.weekStart=hAdd(s.weekStart,7)}
+  let s={level:st.level,weekStart:st.weekStart,log:st.log.slice(),history:st.history.slice()};if(st.routine)s.routine=st.routine;
+  if(st.vacation&&hValidDay(st.vacation.start)&&hValidDay(st.vacation.end))s.vacation={start:st.vacation.start,end:st.vacation.end};
+  const cur=hMonday(today);
+  while(s.weekStart<cur){const e=hAdd(s.weekStart,6),str=hCount(s.log,"strength",s.weekStart,e),car=hCount(s.log,"cardio",s.weekStart,e),need=hWeekNeed(s,s.weekStart),met=str>=need.strengthNeed&&car>=need.cardioNeed;
+    if(!need.paused)s.level=met?s.level+1:Math.max(1,s.level-1);
+    const row={weekStart:s.weekStart,strength:Math.min(3,str),cardio:Math.min(1,car),met:need.paused?false:met,levelAfter:s.level};if(need.paused)row.paused=true;
+    s.history.push(row);s.weekStart=hAdd(s.weekStart,7)}
   s.history=s.history.slice(-26);const keep=hAdd(today,-35);s.log=s.log.filter(e=>e.day>=keep);
   if(s.routine&&s.routine.days)s.routine={...s.routine,days:Object.fromEntries(Object.entries(s.routine.days).filter(([d])=>d>=keep))};return s}
 /* ---- routine (phone events) + FOCUS. Events live in st.routine.days[day]={wake,gym,bed:"HH:MM"}; a bed event after midnight (before 04:00) belongs to the previous day and is stored as "24:MM" (late). ---- */
@@ -121,9 +135,10 @@ function hFocus(st,today,now){const c=hCfg(st.routine),D=(st.routine&&st.routine
   for(let k=6;k>=0;k--){const day=hAdd(today,-k),dw=hDow(day),ev=D[day]||{},isT=k===0,has=ty=>st.log.some(e=>e.type===ty&&e.day===day);
     const chk=(id,label,sched,ok,exists,by)=>{let s="off";if(sched){s=ok?"hit":(!isT||exists||(by&&now>by))?"missed":"pending";if(s!=="pending"){tot++;bt[id].tot++}if(s==="hit"){hit++;bt[id].hit++}}
       if(isT)list.push({id,label,state:s,...(ev[id]?{time:ev[id]}:{})})};
+    const vac=hVac(st,day); // gym and Morning Stack are off on a vacation day; wake and bed still count
     chk("wake","Wake",c.wakeDays.includes(dw),ev.wake&&ev.wake<=c.wakeBy,!!ev.wake,c.wakeBy);
-    chk("gym","Gym",c.gymDays.includes(dw),ev.gym||has("strength"),false,null); // any arrival time counts; today stays pending until the day ends
-    chk("stack","Stack",true,has("creatine"),false,null); // Morning Stack is the creatine log, not the protein target
+    chk("gym","Gym",!vac&&c.gymDays.includes(dw),ev.gym||has("strength"),false,null); // any arrival time counts; today stays pending until the day ends
+    chk("stack","Stack",!vac,has("creatine"),false,null); // Morning Stack is the creatine log, not the protein target
     chk("bed","Bed",c.bedDays.includes(dw),ev.bed&&ev.bed<=c.bedBy,!!ev.bed,c.bedBy)}
   return{focusPct:tot?hit/tot:.5,hit,tot,list,by:bt}}
 /* returns the new state, or null when refused (bad type/day, per-day cap) */
@@ -143,26 +158,32 @@ function hWake(st,day,time){if(!hValidDay(day)||typeof time!=="string"||!/^([01]
   const days={...(st.routine&&st.routine.days)},d={...days[day]};if(d.wake&&d.wake<=time)return st;
   d.wake=time;days[day]=d;return{...st,routine:{...st.routine,days}}}
 const hDays7=(st,today,ty)=>{const from=hAdd(today,-6);return new Set(st.log.filter(e=>e.type===ty&&e.day>=from&&e.day<=today).map(e=>e.day)).size};
+/* vacation days leave the window. All 7 paused = full credit, so a paused day is not a miss. */
+function hOpen(st,today,ty){let hit=0,open=0;for(let k=0;k<7;k++){const d=hAdd(today,-k);if(hVac(st,d))continue;open++;if(st.log.some(e=>e.type===ty&&e.day===d))hit++}
+  const full=!open;return{frac:full?1:hit/open,days:full?7:hit*7/open,label:full?"Creatine paused":open===7?"Creatine "+hit+" of the last 7 days":"Creatine "+hit+" of "+open+" days"}}
 const hR1=n=>Math.round(n*10)/10;
 /* each stat returns {pct (0..1), parts:[{label,delta}]} where delta is in percentage points and the parts add up to pct*100 (a final "Capped" part covers any clamp) */
-function hStrengthParts(st,today){const w=hWeek(st),s=Math.min(3,w.strength),cr=hDays7(st,today,"creatine"),parts=[{label:s+" of 3 strength workouts this week",delta:s/3*80},{label:"Creatine "+cr+" of the last 7 days",delta:cr/7*20}];
-  return{pct:(s/3*80+cr/7*20)/100,parts}}
-/* protein days are the separate 135–150 g target. Creatine days are Morning Stack. Neither replaces the other. */
-function hRecoveryParts(st,today){const pr=hDays7(st,today,"protein"),cr=hDays7(st,today,"creatine"),parts=[{label:"Base",delta:40},{label:"Protein "+pr+" of the last 7 days",delta:pr*5},{label:"Creatine "+cr+" of the last 7 days",delta:cr*3.5}],sum=40+pr*5+cr*3.5;
+function hStrengthParts(st,today){const w=hWeek(st),need=hWeekNeed(st,st.weekStart),s=Math.min(need.strengthNeed,w.strength),cr=hOpen(st,today,"creatine"),
+  workout=need.strengthNeed?s/need.strengthNeed*80:0,parts=[{label:need.strengthNeed?s+" of "+need.strengthNeed+" strength workouts this week":"Strength paused",delta:workout},{label:cr.label,delta:cr.frac*20}];
+  return{pct:(workout+cr.frac*20)/100,parts}}
+/* protein days are the separate 135–150 g target. Creatine days are Morning Stack. Neither replaces the other. Protein is not paused. */
+function hRecoveryParts(st,today){const pr=hDays7(st,today,"protein"),cr=hOpen(st,today,"creatine"),parts=[{label:"Base",delta:40},{label:"Protein "+pr+" of the last 7 days",delta:pr*5},{label:cr.label,delta:cr.days*3.5}],sum=40+pr*5+cr.days*3.5;
   if(sum>100)parts.push({label:"Capped",delta:100-sum});return{pct:Math.min(100,sum)/100,parts}}
 function hFocusParts(st,today,now){const f=hFocus(st,today,now),N={wake:"Wake",gym:"Gym",stack:"Morning Stack",bed:"Bed"};
   return{pct:f.focusPct,hit:f.hit,tot:f.tot,parts:["wake","gym","stack","bed"].map(id=>({label:N[id],hit:f.by[id].hit,tot:f.by[id].tot,pending:f.list.some(x=>x.id===id&&x.state==="pending")}))}}
 /* daily energy: starts 100 (90 if yesterday's Morning Stack — creatine — was missed), -8 per done mission, -20 per strength/cardio workout logged today, floor 10 */
-function hStamina(st,today,doneMissions){const y=hAdd(today,-1),has=(ty,d)=>st.log.some(e=>e.type===ty&&e.day===d),start=has("creatine",y)?100:90,
+function hStamina(st,today,doneMissions){const y=hAdd(today,-1),has=(ty,d)=>st.log.some(e=>e.type===ty&&e.day===d),start=hVac(st,y)||has("creatine",y)?100:90,
   missions=Math.max(0,doneMissions|0),workouts=st.log.filter(e=>e.day===today&&(e.type==="strength"||e.type==="cardio")).length,
   parts=[{label:start===100?"Started the day at 100%":"Started the day at 90% (no Morning Stack yesterday)",delta:start}];
   if(missions)parts.push({label:missions+(missions===1?" mission done":" missions done"),delta:-8*missions});
   if(workouts)parts.push({label:workouts+(workouts===1?" workout":" workouts"),delta:-20*workouts});
   const raw=start-8*missions-20*workouts,pct=Math.max(10,Math.min(100,raw));if(pct!==raw)parts.push({label:"Floor",delta:pct-raw});
   return{pct,start,missions,workouts,parts}}
-function hNums(st,today){const w=hWeek(st),s=Math.min(3,w.strength),c=Math.min(1,w.cardio);
-  return{xp:(s+c)*25,strength:w.strength,cardio:w.cardio,healthPct:(s+c)/4,strengthPct:hStrengthParts(st,today).pct,recoveryPct:hRecoveryParts(st,today).pct,
-    met:s>=3&&c>=1,toGo:3-s+1-c,daysLeft:7-hDow(today)}}
-const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor};
+function hNums(st,today){const w=hWeek(st),need=hWeekNeed(st,st.weekStart),s=Math.min(3,w.strength),c=Math.min(1,w.cardio),
+  ps=need.strengthNeed?Math.min(need.strengthNeed,w.strength):0,pc=need.cardioNeed?Math.min(need.cardioNeed,w.cardio):0,denom=need.strengthNeed+need.cardioNeed;
+  return{xp:(s+c)*25,strength:w.strength,cardio:w.cardio,healthPct:need.paused?(s+c)/4:denom?(ps+pc)/denom:0,strengthPct:hStrengthParts(st,today).pct,recoveryPct:hRecoveryParts(st,today).pct,
+    met:!!need.paused||(w.strength>=need.strengthNeed&&w.cardio>=need.cardioNeed),toGo:need.paused?0:Math.max(0,need.strengthNeed-w.strength)+Math.max(0,need.cardioNeed-w.cardio),daysLeft:7-hDow(today),
+    paused:need.paused,strengthNeed:need.strengthNeed,cardioNeed:need.cardioNeed}}
+const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hVac,hVacSet,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor};
 if(typeof module!=="undefined")module.exports=api;else Object.assign(root,api);
 })(typeof window!=="undefined"?window:globalThis);

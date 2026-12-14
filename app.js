@@ -419,15 +419,15 @@ function gcard(col,frac,center,title,sub,o={}){
 const GI=(k,c="#fff")=>IC[k](c);
 const td2=ty=>HS.log.some(e=>e.type===ty&&e.day===day0());
 const hAll=()=>{const t=day0(),s=hRollover(HS,t),d=new Date();return{n:hNums(s,t),f:hFocus(s,t,String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"))}};
-function healthBlock(){const t=day0(),n=hNums(hRollover(HS,t),t),td=ty=>HS.log.some(e=>e.type===ty&&e.day===t),
+function healthBlock(){const t=day0(),s=hRollover(HS,t),n=hNums(s,t),td=ty=>HS.log.some(e=>e.type===ty&&e.day===t),
   und=ty=>td(ty)?`<button class="gu" data-u="${ty}">Undo</button>`:"",
   SV={protein:'<svg viewBox="0 0 24 24"><path fill="#fff" d="M12 3C8 9 6 12 6 15a6 6 0 0 0 12 0c0-3-2-6-6-12z"/></svg>',creatine:'<svg viewBox="0 0 24 24"><path fill="#fff" d="M9 3h6v2l-1 .5V10l5 8a2 2 0 0 1-1.700 3H6.700A2 2 0 0 1 5 18l5-8V5.500L9 5z"/></svg>'},
-  stk=td("creatine"),fo=hAll().f,
+  stk=td("creatine"),vac=hVac(s,t),P="Paused, vacation",sp=vac||n.paused||!n.strengthNeed,cp=vac||n.paused||!n.cardioNeed,
   sm=(ty,lab,col)=>gcard(col,td(ty)?1:0,SV[ty],lab,td(ty)?"Logged today":"Tap to log today",{sm:1,tap:1,on:td(ty),attr:`data-h="${ty}"`});
-  return `<div class="gl">`+gcard("#FF6FB5",n.healthPct,`<u>${HS.level}</u>`,"LEVEL "+HS.level,n.met?"Goal met, level up Sunday night":n.toGo+" to go, "+n.daysLeft+(n.daysLeft===1?" day":" days")+" left")
-  +gcard("#C86BFF",Math.min(1,n.strength/3),GI("dumbbell"),"STRENGTH",n.strength>=3?"Done for the week":n.strength+" of 3 this week",{tap:1,on:n.strength>=3,attr:'data-s="strength"',extra:und("strength")})
-  +gcard("#4FD8F0",Math.min(1,n.cardio),GI("heart"),"CARDIO",n.cardio>=1?"Done for the week":"0 of 1 this week",{tap:1,on:n.cardio>=1,attr:'data-s="cardio"',extra:und("cardio")})
-  +gcard("#8FE8D2",stk?1:0,SV.creatine,"MORNING STACK",stk?"Logged today":"5 g creatine",{tap:1,on:stk,attr:'data-st="1"'})
+  return `<div class="gl">`+gcard("#FF6FB5",n.healthPct,`<u>${HS.level}</u>`,"LEVEL "+HS.level,n.paused?P:n.met?"Goal met, level up Sunday night":n.toGo+" to go, "+n.daysLeft+(n.daysLeft===1?" day":" days")+" left")
+  +gcard("#C86BFF",Math.min(1,n.strength/(n.strengthNeed||3)),GI("dumbbell"),"STRENGTH",sp?P:n.strength>=n.strengthNeed?"Done for the week":n.strength+" of "+n.strengthNeed+" this week",{tap:1,on:!sp&&n.strength>=n.strengthNeed,attr:'data-s="strength"',extra:und("strength")})
+  +gcard("#4FD8F0",n.cardioNeed?Math.min(1,n.cardio/n.cardioNeed):0,GI("heart"),"CARDIO",cp?P:n.cardio>=n.cardioNeed?"Done for the week":"0 of "+n.cardioNeed+" this week",{tap:1,on:!cp&&n.cardio>=n.cardioNeed,attr:'data-s="cardio"',extra:und("cardio")})
+  +gcard("#8FE8D2",stk?1:0,SV.creatine,"MORNING STACK",stk?"Logged today":vac?P:"5 g creatine",{tap:1,on:stk,attr:'data-st="1"'})
   +`</div>`}
 /* ---- mission card (anchored to the mission's pin) ---- */
 let cardMk=null,cardEl=null,cardWired=false;

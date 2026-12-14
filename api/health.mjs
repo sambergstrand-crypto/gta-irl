@@ -9,13 +9,16 @@ const load = async (today) => L.hRollover(await getJSON("health.json"), today);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const bearer = (req) => req.headers.authorization || "";
 
-// Bot body: {"logs":[
+// Bot body, either or both (logs stay exactly as before):
+// {"logs":[
 //   {"day":"YYYY-MM-DD","type":"strength|cardio|protein|creatine","count":N},
 //   {"day":"YYYY-MM-DD","type":"wake","time":"HH:MM"}]}
+// {"vacation":{"start":"YYYY-MM-DD","end":"YYYY-MM-DD"}} or {"vacation":null} to clear.
 // count SETS that day's total (0 clears, clamped by hLog's cap). wake sets routine.days[day].wake
 // (the Shortcut field). A time already stored is kept when it is earlier. Extra fields are dropped.
 // A bad type, count, time, or a day outside today-35..today rejects the whole body.
 // protein stays this daily log (135–150 g). The phone stack event writes creatine only.
+// vacation is an inclusive America/Boise date range stored on health state. Gym slots and Morning Stack pause inside it.
 const WAKE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 function cleanLogs(j, today) {
   if (!j || typeof j !== "object" || Array.isArray(j) || !Array.isArray(j.logs)) return { error: "bad shape" };
@@ -64,11 +67,23 @@ export default async function handler(req, res) {
     const b = await readBody(req, 8 * 1024);
     if (b.tooBig) return send(res, 413, { error: "too large" });
     if (b.bad) return send(res, 400, { error: "bad json" });
-    const c = cleanLogs(b.json, today);
-    if (c.error) return send(res, 400, { error: c.error });
+    const j = b.json, obj = !!j && typeof j === "object" && !Array.isArray(j);
+    const hasVac = obj && Object.hasOwn(j, "vacation"), hasLogs = obj && Array.isArray(j.logs);
+    if (!hasLogs && !hasVac) return send(res, 400, { error: cleanLogs(j, today).error || "bad shape" });
+    let logs = [];
+    if (hasLogs) {
+      const c = cleanLogs(j, today);
+      if (c.error) return send(res, 400, { error: c.error });
+      logs = c.value;
+    }
     const raw = await getJSON("health.json");
     let st = raw && typeof raw.level === "number" && Array.isArray(raw.log) ? raw : L.hNew(today);
-    const iso = new Date().toISOString(), rows = collapse(c.value), counts = [], wakes = [];
+    if (hasVac) {
+      const next = L.hVacSet(st, j.vacation);
+      if (!next) return send(res, 400, { error: "bad vacation" });
+      st = next;
+    }
+    const iso = new Date().toISOString(), rows = collapse(logs), counts = [], wakes = [];
     for (const e of rows) {
       if (e.type === "wake") {
         const next = L.hWake(st, e.day, e.time);
@@ -84,7 +99,10 @@ export default async function handler(req, res) {
     }
     st = L.hRollover(st, today); // after the writes, so a week that has not rolled yet counts them
     if (!same(raw, st)) await putJSON("health.json", st);
-    return send(res, 200, { ok: true, level: st.level, counts, wakes });
+    const out = { ok: true, level: st.level };
+    if (hasLogs) { out.counts = counts; out.wakes = wakes; }
+    if (hasVac) out.vacation = st.vacation || null;
+    return send(res, 200, out);
   }
   if (req.method === "GET") { // owner only; ?day=YYYY-MM-DD is the device's local day
     if (!hasSession(req)) return send(res, 401, { error: "locked" });
