@@ -209,6 +209,74 @@ function qPush(q,item){const list=qNorm(q).filter(x=>!(item.kind==="done"&&x.kin
   list.push({id:item.id,kind:item.kind,body:item.body});return qNorm(list)}
 function qSettle(q,id,code){if(code==="stop")return qNorm(q);return qNorm(q).filter(x=>x.id!==id)}
 function qRun(q,send){let cur=qNorm(q);const log=[];for(const item of cur.slice()){const code=send(item);log.push({id:item.id,code});if(code==="stop")break;cur=qSettle(cur,item.id,code)}return{q:cur,log}}
-const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hVac,hVacSet,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor,nearCity,pointsNear,snapLoad,snapSave,syncLabel,qNorm,qPush,qSettle,qRun};
+/* Plane mode. speed is m/s and altitude is meters; either one may be null (iOS often omits both).
+   Enter after two qualifying fixes so one bad sample cannot flip the map. Exit only after speed
+   has stayed under 30 m/s for a minute. Still being above 3,000 m keeps the wide view. */
+const FLIGHT_FAST=70,FLIGHT_SLOW=30,FLIGHT_ALT=3000,FLIGHT_EXIT_MS=60000,FLIGHT_DUP_MS=800,FLIGHT_IMPLIED_MIN_MS=1000,FLIGHT_IMPLIED_MAX_MS=180000,FLIGHT_SPAN_TIGHT=18;
+function flightBlank(){return{air:false,hot:0,slowSince:null,prev:null,phase:"ground",heading:0,speed:null,alt:null}}
+function flightNum(v,neg){return typeof v==="number"&&isFinite(v)&&(neg||v>=0)?v:null}
+function flightPhase(air,speed,alt,implied,slowSince){
+  if(!air)return"ground";
+  if(alt!=null&&alt>=FLIGHT_ALT)return"cruise";
+  if(slowSince!=null)return"landing";
+  if(speed!=null)return speed>=FLIGHT_FAST?"cruise":"landing";
+  if(implied!=null)return implied>=FLIGHT_FAST?"cruise":"landing";
+  if(alt!=null)return"landing";
+  return"cruise";
+}
+function flightStep(state,fix,now){
+  const s=state&&typeof state.air==="boolean"?state:flightBlank();
+  const base={air:!!s.air,hot:s.hot||0,slowSince:s.slowSince==null?null:s.slowSince,prev:s.prev||null,phase:s.phase||(s.air?"cruise":"ground"),heading:typeof s.heading==="number"&&isFinite(s.heading)?s.heading:0,speed:s.speed==null?null:s.speed,alt:s.alt==null?null:s.alt};
+  try{
+    if(!fix||typeof fix!=="object")return base;
+    const lat=+fix.lat,lon=+fix.lon;
+    if(!isFinite(lat)||!isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return base;
+    const t=typeof now==="number"&&isFinite(now)?now:(typeof fix.t==="number"&&isFinite(fix.t)?fix.t:NaN);
+    if(!isFinite(t))return base;
+    const speed=flightNum(fix.speed,false),alt=flightNum(fix.altitude,true),prev=base.prev,dt=prev?t-prev.t:Infinity;
+    if(prev&&dt<0)return base;
+    const dist=prev?haversineMi(prev,{lat,lon})*1609.344:0;
+    if(prev&&dt<FLIGHT_DUP_MS&&dist<100)return base;
+    let implied=null;
+    if(prev&&dt>=FLIGHT_IMPLIED_MIN_MS&&dt<=FLIGHT_IMPLIED_MAX_MS)implied=dist/(dt/1000);
+    const fast=(speed!=null&&speed>=FLIGHT_FAST)||(alt!=null&&alt>=FLIGHT_ALT)||(speed==null&&implied!=null&&implied>=FLIGHT_FAST);
+    const known=speed!=null||alt!=null||implied!=null;
+    let air=base.air,hot=base.hot,slowSince=base.slowSince;
+    if(!air){
+      if(fast)hot+=1;else if(known)hot=0;
+      if(hot>=2){air=true;slowSince=null}
+    }else if(alt!=null&&alt>=FLIGHT_ALT)slowSince=null;
+    else{
+      const slow=(speed!=null&&speed<FLIGHT_SLOW)||(speed==null&&implied!=null&&implied<FLIGHT_SLOW);
+      const moving=(speed!=null&&speed>=FLIGHT_SLOW)||(speed==null&&implied!=null&&implied>=FLIGHT_SLOW);
+      if(slow){if(slowSince==null)slowSince=t;else if(t-slowSince>=FLIGHT_EXIT_MS){air=false;slowSince=null;hot=0}}
+      else if(moving)slowSince=null;
+    }
+    let heading=base.heading;
+    if(typeof fix.heading==="number"&&isFinite(fix.heading)&&fix.heading>=0&&fix.heading<=360)heading=fix.heading%360;
+    else if(prev&&dist>=200)heading=bearingTo(prev,{lat,lon});
+    return{air,hot,slowSince,prev:{lat,lon,t},phase:flightPhase(air,speed,alt,implied,slowSince),heading,speed,alt};
+  }catch(e){return base}
+}
+function flightSpan(state){
+  if(!state||state.phase!=="landing")return 360;
+  const speed=typeof state.speed==="number"&&isFinite(state.speed)?state.speed:null,alt=typeof state.alt==="number"&&isFinite(state.alt)?state.alt:null;
+  let k=0;
+  if(speed!=null)k=Math.max(k,Math.max(0,Math.min(1,(FLIGHT_FAST-speed)/(FLIGHT_FAST-FLIGHT_SLOW))));
+  if(alt!=null)k=Math.max(k,Math.max(0,Math.min(1,(FLIGHT_ALT-alt)/(FLIGHT_ALT-400))));
+  if(speed==null&&alt==null)k=.5;
+  return 360-k*(360-FLIGHT_SPAN_TIGHT);
+}
+/* Equirectangular pixel for a view centered on view.lat/view.lon. span is degrees of longitude across width. */
+function worldProject(lat,lon,width,height,view){
+  if(typeof lat!=="number"||typeof lon!=="number"||typeof width!=="number"||typeof height!=="number")return null;
+  if(!isFinite(lat)||!isFinite(lon)||!isFinite(width)||!isFinite(height))return null;
+  if(Math.abs(lat)>90||Math.abs(lon)>180||width<=0||height<=0||!view||typeof view!=="object")return null;
+  const span=typeof view.span==="number"&&isFinite(view.span)&&view.span>0?view.span:360;
+  const clon=typeof view.lon==="number"&&isFinite(view.lon)?view.lon:0,clat=typeof view.lat==="number"&&isFinite(view.lat)?view.lat:0;
+  let dlon=lon-clon;if(dlon>180)dlon-=360;if(dlon<-180)dlon+=360;
+  return{x:width/2+dlon*(width/span),y:height/2-(lat-clat)*(height/(span*height/width))};
+}
+const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hVac,hVacSet,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor,nearCity,pointsNear,snapLoad,snapSave,syncLabel,qNorm,qPush,qSettle,qRun,flightBlank,flightStep,flightSpan,worldProject};
 if(typeof module!=="undefined")module.exports=api;else Object.assign(root,api);
 })(typeof window!=="undefined"?window:globalThis);

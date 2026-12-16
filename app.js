@@ -106,6 +106,7 @@ const shortSide=()=>Math.min(innerWidth,innerHeight);
 const isLand=()=>isReal()?innerWidth>innerHeight:rot;
 let tab = TABS.includes(q.get("tab"))?q.get("tab"):"map";
 let selM = 0, selPin=null, moving=null, userMoved=false, paramDone=false, bigMap=null, markers=[], mapwrap, bigRO=null, dataOffline=false, gotNet=false, API=null, locked=false, lastLoad=0;
+let flight=flightBlank(), planeManual=null, gotFix=false, tileFail=false; const trail=[];
 
 /* ================= map ================= */
 const WORLD_BOUNDS=[[-116.85,43.40],[-115.95,43.85]];
@@ -213,7 +214,7 @@ function createMap(){
     window.bigMap=bigMap;
     bigMap.touchZoomRotate.disableRotation();
     bigMap.addControl(new maplibregl.AttributionControl({compact:true}),"bottom-right");
-    bigMap.on("error",e=>{if(!dataOffline&&e&&(e.sourceId==="openmaptiles"||/Failed to fetch|NetworkError/i.test(String(e.error&&e.error.message))))showOffline("Map offline")});
+    bigMap.on("error",e=>{const net=!!(e&&(e.sourceId==="openmaptiles"||/Failed to fetch|NetworkError/i.test(String(e.error&&e.error.message))));if(!net)return;tileFail=true;if(!dataOffline)showOffline("Map offline");if(typeof navigator!=="undefined"&&navigator.onLine===false)syncPlane()});
     bigMap.on("data",e=>{if(e.sourceId==="openmaptiles"&&e.isSourceLoaded)hideOffline()});
     bigMap.on("movestart",e=>{if(e.originalEvent)userMoved=true});
     bigMap.on("move",declutter);
@@ -399,6 +400,7 @@ function barRow(icon,[col,dark],frac,o={}){
 }
 const BTN_ARROW='<svg viewBox="0 0 24 24"><path d="M12 2L21 22 12 17 3 22Z"/></svg>';
 const BTN_CAR=CAR_SVG(26,16);
+const BTN_PLANE='<svg viewBox="-12 -13 24 26"><path d="M0-12 L2.2-2.6 L10.5-.6 L10.5 1.2 L2.2 2 L1.3 11 L-1.3 11 L-2.2 2 L-10.5 1.2 L-10.5-.6 L-2.2-2.6 Z"></path></svg>';
 
 /* ---- health: hand-logged workouts; state lives in /api/health (or localStorage on the static copy). Pure rules are in lib.js ---- */
 const HKEY="lifehud.health",day0=()=>hZone(Date.now()).day; // health, streaks and "sent today" stay on the Boise calendar
@@ -542,7 +544,7 @@ function renderUI(){
    <div id="cluster">${barRow("heart",PAL3[0],hNums(hRollover(HS,day0()),day0()).healthPct,{w:70,mid:4,lv:"LV "+HS.level})}${barRow("bolt",PAL3[1],stam().pct/100,{w:110})}${barRow("eye",PAL3[2],hAll().f.focusPct,{w:84})}
     <div class="rings"><div class="rg">${ringSave()}<span>${MONEY?mcash(MONEY.netWorth):cash(DATA.savings)}</span></div><div class="rg">${ringCash()}<span${MONEY&&bLeft()<0?' class="neg"':""}>${MONEY?mcash(bLeft()):cash(DATA.cash)}</span></div></div></div>
    <div id="loc"><div class="nb">N</div><div><div class="s">${nearestCityStatic(DATA.player.lat,DATA.player.lon)?"Treasure Valley":""}</div><div class="a">${esc(nearestCityStatic(DATA.player.lat,DATA.player.lon))}</div><div class="t">${DATA.weekday} ${DATA.time}</div></div></div>
-   <div id="btns"><button id="recentre" aria-label="recentre">${BTN_ARROW}</button><button id="park" aria-label="find my car">${BTN_CAR}</button></div>
+   <div id="btns"><button id="plane" aria-label="plane view" aria-pressed="false">${BTN_PLANE}</button><button id="recentre" aria-label="recentre">${BTN_ARROW}</button><button id="park" aria-label="find my car">${BTN_CAR}</button></div>
    ${tab==="map"?"":`<div id="panel" class="glass"><div class="ph"><h2>${TITLES[tab]}</h2></div><div class="pb">${panelBody()}</div></div>`}${tab==="stats"&&statSel?statCard():""}`;
   ui.querySelectorAll("[data-stat]").forEach(e=>{e.classList.toggle("sel",e.dataset.stat===statSel)});
   ui.querySelectorAll("[data-stat]").forEach(e=>e.onclick=()=>{statSel=statSel===e.dataset.stat?null:e.dataset.stat;renderUI()});
@@ -557,7 +559,8 @@ function renderUI(){
   ui.querySelector(".rings").onclick=()=>{hideCard();tab="cash";renderUI()};
   $("#recentre").onclick=()=>{userMoved=false;fitPts(curRoute?curRoute.coords:[[DATA.player.lon,DATA.player.lat]],{animate:1})};
   $("#park").onclick=findCar;
-  layoutUI();updateRoute();updateLoc();layoutCard();
+  $("#plane").onclick=()=>{planeManual=worldOn()?"off":"on";syncPlane()};
+  layoutUI();updateRoute();updateLoc();layoutCard();syncPlane();
 }
 function layoutUI(){
   const ui=$("#ui"),cl=$("#cluster"),pl=$("#pill"),st=$("#stars"),pn=$("#panel");
@@ -587,7 +590,7 @@ document.querySelectorAll("#toggle button[data-m]").forEach(b=>b.onclick=()=>{mo
 const onSize=()=>{
   if(isReal()){const m=shortSide()<CLOSED_BELOW?"closed":"open";if(m!==mode||frame.classList.contains("land")!==isLand()||!document.documentElement.classList.contains("real")){render();return}}
   else document.documentElement.classList.remove("real");
-  fitFrame();layoutUI();if(bigMap)scheduleFit();
+  fitFrame();layoutUI();if(bigMap)scheduleFit();if(worldOn())drawWorld();
 };
 /* phones often fire resize before the new size is real (unfolding, rotating): re-check shortly after, and on every related signal */
 const onSizeSoon=()=>{onSize();setTimeout(onSize,250);setTimeout(onSize,900)};
@@ -595,6 +598,7 @@ addEventListener("resize",onSizeSoon);addEventListener("orientationchange",onSiz
 if(window.visualViewport)visualViewport.addEventListener("resize",onSizeSoon);
 try{matchMedia("(orientation: landscape)").addEventListener("change",onSizeSoon)}catch(e){}
 mapwrap=document.createElement("div");mapwrap.id="mapwrap";scr.prepend(mapwrap);
+mountWorld();loadLand();
 function loadPlayer(){if(q.has("lat"))return;try{const o=JSON.parse(store.getItem("lifehud.loc")||"null");if(o&&typeof o.lat==="number"&&typeof o.lon==="number"&&Math.abs(o.lat)<=90&&Math.abs(o.lon)<=180)DATA.player={lat:o.lat,lon:o.lon}}catch(e){}}
 function savePlayer(p){DATA.player={lat:p.lat,lon:p.lon};try{store.setItem("lifehud.loc",JSON.stringify(DATA.player))}catch(e){}}
 loadPlayer();
@@ -664,9 +668,88 @@ async function loadMissions(){if(API===null||locked)return;if(typeof navigator!=
 initGate();setInterval(()=>{if(document.visibilityState==="visible")loadMissions()},3600000);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(Date.now()-lastLoad>600000)loadMissions()});
 /* live location. A denied or missing fix keeps the last saved spot, or the Work pin if this phone has never had one. No city is invented. */
+function worldOn(){
+  if(planeManual==="on")return true;
+  if(planeManual==="off")return false;
+  if(flight&&flight.air)return true;
+  return !!(tileFail&&gotFix&&typeof navigator!=="undefined"&&navigator.onLine===false);
+}
+function syncPlane(){
+  const on=worldOn(),el=$("#world"),b=$("#plane");
+  if(el)el.classList.toggle("on",on);
+  if(b){b.classList.toggle("on",on);b.setAttribute("aria-pressed",on?"true":"false")}
+  if(on)requestAnimationFrame(drawWorld);
+}
+let drawTries=0;
+function drawWorld(){
+  const svg=$("#worldsvg");if(!svg)return;
+  const w=svg.clientWidth,h=svg.clientHeight;if(w<2||h<2){if(worldOn()&&drawTries++<40)requestAnimationFrame(drawWorld);return}
+  drawTries=0;
+  const lat=DATA.player.lat,lon=DATA.player.lon,span=flight&&flight.phase==="landing"?flightSpan(flight):360;
+  const view={lat,lon,span:span>0?span:360};
+  svg.setAttribute("viewBox","0 0 "+w+" "+h);
+  const sc=w/view.span,g=$("#landg");if(g)g.setAttribute("transform","translate("+(w/2-(lon+180)*sc)+" "+(h/2-(90-lat)*sc)+") scale("+sc+")");
+  const pt=worldProject(lat,lon,w,h,view),pg=$("#planeg");
+  if(pg&&pt)pg.setAttribute("transform","translate("+pt.x+" "+pt.y+") rotate("+(flight&&isFinite(flight.heading)?flight.heading:0)+") scale(1.45)");
+  const tr=$("#trail");if(!tr)return;let d="",px=null,py=null;
+  for(const p of trail){const q=worldProject(p.lat,p.lon,w,h,view);if(!q)continue;
+    d+=(px==null||Math.hypot(q.x-px,q.y-py)>w*.45?"M":"L")+q.x.toFixed(1)+","+q.y.toFixed(1);px=q.x;py=q.y}
+  tr.setAttribute("d",d);
+}
+function mountWorld(){
+  if($("#world")||!mapwrap)return;
+  const ns="http://www.w3.org/2000/svg",el=document.createElement("div");el.id="world";
+  const svg=document.createElementNS(ns,"svg");svg.id="worldsvg";svg.setAttribute("aria-hidden","true");
+  const g=document.createElementNS(ns,"g");g.id="landg";
+  const tr=document.createElementNS(ns,"path");tr.id="trail";
+  tr.setAttribute("fill","none");tr.setAttribute("stroke","#F4A9C8");tr.setAttribute("stroke-width","3");
+  tr.setAttribute("stroke-linecap","round");tr.setAttribute("stroke-linejoin","round");tr.setAttribute("opacity","0.5");
+  const pg=document.createElementNS(ns,"g");pg.id="planeg";
+  const icon=document.createElementNS(ns,"path");
+  icon.setAttribute("d","M0-14 L2.2-4 L12-1.2 L12 1.6 L2.3 2.6 L1.6 8 L4.2 10.5 L4.2 12.4 L0 10.2 L-4.2 12.4 L-4.2 10.5 L-1.6 8 L-2.3 2.6 L-12 1.6 L-12-1.2 L-2.2-4 Z");
+  icon.setAttribute("fill","#1f2430");icon.setAttribute("stroke","#fff");icon.setAttribute("stroke-width","1.5");icon.setAttribute("stroke-linejoin","round");
+  pg.appendChild(icon);svg.append(g,tr,pg);el.appendChild(svg);mapwrap.after(el);
+}
+function loadLand(){
+  fetch("world.svg").then(r=>{if(!r.ok)throw 0;return r.text()}).then(t=>{
+    const m=/d="([^"]+)"/.exec(t);if(!m)return;const g=$("#landg");if(!g)return;g.replaceChildren();
+    const ns="http://www.w3.org/2000/svg";
+    for(const dx of [-360,0,360]){const box=document.createElementNS(ns,"svg");
+      box.setAttribute("x",String(dx));box.setAttribute("y","0");box.setAttribute("width","360");box.setAttribute("height","180");
+      box.setAttribute("viewBox","0 0 360 180");box.setAttribute("overflow","hidden");
+      const p=document.createElementNS(ns,"path");
+      p.setAttribute("fill","#B4BCC6");p.setAttribute("stroke","#1f2430");p.setAttribute("stroke-width","1.15");
+      p.setAttribute("vector-effect","non-scaling-stroke");p.setAttribute("stroke-linejoin","round");p.setAttribute("fill-rule","evenodd");
+      p.setAttribute("d",m[1]);box.appendChild(p);g.appendChild(box)}
+    if(worldOn())drawWorld();
+  }).catch(()=>{});
+}
+function noteFlight(c,n,ts){
+  gotFix=true;const was=!!flight.air,t=typeof ts==="number"&&isFinite(ts)?ts:Date.now();
+  flight=flightStep(flight,{lat:n.lat,lon:n.lon,speed:c.speed,altitude:c.altitude,heading:c.heading,t},t);
+  if(flight.air!==was){planeManual=null;if(!flight.air)trail.length=0}
+  if(flight.air){const last=trail[trail.length-1];if(!last||haversineMi(last,n)>=.1){trail.push({lat:n.lat,lon:n.lon});if(trail.length>48)trail.shift()}}
+  const show=worldOn(),el=$("#world");if(show||(el&&el.classList.contains("on")))syncPlane();
+  return was&&!flight.air;
+}
 function onPos(p){
-  const n={lat:p.coords.latitude,lon:p.coords.longitude};if(!isFinite(n.lat)||!isFinite(n.lon)||Math.abs(n.lat)>90||Math.abs(n.lon)>180||haversineMi(DATA.player,n)<0.015)return;
-  const far=haversineMi(DATA.player,n)>30;savePlayer(n);if(bigMap){buildMarkers();updateRoute();if(far&&!userMoved)later(()=>fitAll())}updateLoc();
+  const c=p&&p.coords;if(!c)return;
+  const n={lat:+c.latitude,lon:+c.longitude};
+  if(!isFinite(n.lat)||!isFinite(n.lon)||Math.abs(n.lat)>90||Math.abs(n.lon)>180)return;
+  let landed=false;try{landed=noteFlight(c,n,p.timestamp)}catch(e){}
+  const tiny=haversineMi(DATA.player,n)<0.015;
+  if(tiny&&!landed&&!(flight&&flight.air))return;
+  const far=haversineMi(DATA.player,n)>30;
+  if(!tiny)savePlayer(n);
+  if(bigMap){
+    buildMarkers();
+    if(!flight.air){
+      updateRoute();
+      if(landed){userMoved=false;later(()=>{if(bigMap)bigMap.jumpTo({center:[DATA.player.lon,DATA.player.lat],zoom:12,bearing:0})})}
+      else if(far&&!userMoved)later(()=>fitAll());
+    }
+  }
+  updateLoc();
 }
 try{if(navigator.geolocation&&!q.has("lat")){
   const keep=()=>{};
@@ -675,7 +758,8 @@ try{if(navigator.geolocation&&!q.has("lat")){
 }}catch(e){}
 
 {const pv=parseFloat(q.get("payday"));if(isFinite(pv)&&pv>0&&pv<1e8){payQ.push({amount:Math.round(pv*100)/100,label:"Test payday"});setTimeout(playPay,600)}}
-addEventListener("online",()=>{if(API)flushQueue().then(()=>loadMissions())});
+addEventListener("online",()=>{tileFail=false;try{syncPlane()}catch(e){}if(API)flushQueue().then(()=>loadMissions())});
+addEventListener("offline",()=>{try{syncPlane()}catch(e){}});
 if("serviceWorker" in navigator&&location.protocol.startsWith("http")){const had=!!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>r.update().catch(()=>{})).catch(()=>{});
   if(had)navigator.serviceWorker.addEventListener("controllerchange",()=>{try{if(sessionStorage.getItem("lh.sw"))return;sessionStorage.setItem("lh.sw","1")}catch(e){}location.reload()})}
