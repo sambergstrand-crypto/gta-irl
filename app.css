@@ -21,7 +21,7 @@ button,input{font-family:inherit;font-weight:inherit}
 .bar.fl{flex:1;min-width:0}
 .bar i{position:absolute;left:0;top:0;bottom:0;display:block}
 .bar.mid:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1.5px;background:var(--ink2)}
-#mapwrap{position:absolute;inset:0;background:#B4BCC6}
+#mapwrap{position:absolute;inset:0;z-index:0;background:#B4BCC6}
 #ui{position:absolute;inset:0;pointer-events:none;z-index:5}
 #ui>*{pointer-events:auto}
 /* status cluster, top right */
@@ -56,6 +56,10 @@ button,input{font-family:inherit;font-weight:inherit}
 #btns{position:absolute;right:calc(10px + var(--sar));bottom:calc(42px + var(--sab));display:flex;flex-direction:column;gap:8px}
 #btns button{width:38px;height:38px;border-radius:50%;border:0;background:var(--ink2);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #btns svg{width:20px;height:20px;fill:currentColor}#btns #park svg{width:26px;height:16px;fill:none}
+#plane.on{background:#fff;color:var(--ink2)}
+#world{position:absolute;inset:0;z-index:3;display:none;background:#3FA7B8;overflow:hidden}
+#world.on{display:block}
+#world svg{width:100%;height:100%;display:block}
 #mapwrap .maplibregl-ctrl-bottom-right{right:calc(4px + var(--sar));bottom:calc(6px + var(--sab))}
 #mapwrap .maplibregl-ctrl-attrib{font-size:10px;margin:0;background:rgba(255,255,255,.72);border-radius:12px}
 #offline{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(64px + var(--sab));padding:6px 14px;font-size:12px;z-index:7;display:none;border-radius:14px}
