@@ -89,7 +89,8 @@ const hMonday=d=>hAdd(d,-((new Date(hUtc(d)).getUTCDay()+6)%7));
 const hDow=d=>(new Date(hUtc(d)).getUTCDay()+6)%7;
 const hValidDay=d=>typeof d==="string"&&DAYRE.test(d)&&hStr(hUtc(d))===d;
 /* the client's "today" is trusted only within 2 days of the server's UTC date */
-function hToday(param,nowMs){const s=hStr(nowMs==null?Date.now():nowMs);return hValidDay(param)&&Math.abs(hUtc(param)-hUtc(s))<=2*864e5?param:s}
+// Streaks, vacation and done-days use America/Boise. A phone an hour ahead (Mexico) must not open tomorrow.
+function hToday(param,nowMs){const s=hZone(nowMs==null?Date.now():nowMs).day;return hValidDay(param)&&param===s?param:s}
 const hNew=today=>({level:1,weekStart:hMonday(today),log:[],history:[]});
 const hCount=(log,type,from,to)=>log.filter(e=>e.type===type&&e.day>=from&&e.day<=to).length;
 function hVac(st,day){const v=st&&st.vacation;return !!(v&&hValidDay(day)&&hValidDay(v.start)&&hValidDay(v.end)&&v.start<=v.end&&day>=v.start&&day<=v.end)}
@@ -114,7 +115,9 @@ function hRollover(st,today){
     const row={weekStart:s.weekStart,strength:Math.min(3,str),cardio:Math.min(1,car),met:need.paused?false:met,levelAfter:s.level};if(need.paused)row.paused=true;
     s.history.push(row);s.weekStart=hAdd(s.weekStart,7)}
   s.history=s.history.slice(-26);const keep=hAdd(today,-35);s.log=s.log.filter(e=>e.day>=keep);
-  if(s.routine&&s.routine.days)s.routine={...s.routine,days:Object.fromEntries(Object.entries(s.routine.days).filter(([d])=>d>=keep))};return s}
+  if(s.routine&&s.routine.days)s.routine={...s.routine,days:Object.fromEntries(Object.entries(s.routine.days).filter(([d])=>d>=keep))};
+  if(Array.isArray(st.ops)){const ops=[];for(const x of st.ops)if(typeof x==="string"&&/^[A-Za-z0-9_-]{8,40}$/.test(x)&&!ops.includes(x))ops.push(x);if(ops.length)s.ops=ops.slice(-40)}
+  return s}
 /* ---- routine (phone events) + FOCUS. Events live in st.routine.days[day]={wake,gym,bed:"HH:MM"}; a bed event after midnight (before 04:00) belongs to the previous day and is stored as "24:MM" (late). ---- */
 const HCFG={wakeBy:"06:45",wakeDays:[0,1,2,3,4],gymDays:[0,2,4],bedBy:"22:30",bedDays:[6,0,1,2,3]}; /* day numbers: 0=Mon..6=Sun */
 const hCfg=r=>({...HCFG,...(r&&r.cfg)});
@@ -184,6 +187,28 @@ function hNums(st,today){const w=hWeek(st),need=hWeekNeed(st,st.weekStart),s=Mat
   return{xp:(s+c)*25,strength:w.strength,cardio:w.cardio,healthPct:need.paused?(s+c)/4:denom?(ps+pc)/denom:0,strengthPct:hStrengthParts(st,today).pct,recoveryPct:hRecoveryParts(st,today).pct,
     met:!!need.paused||(w.strength>=need.strengthNeed&&w.cardio>=need.cardioNeed),toGo:need.paused?0:Math.max(0,need.strengthNeed-w.strength)+Math.max(0,need.cardioNeed-w.cardio),daysLeft:7-hDow(today),
     paused:need.paused,strengthNeed:need.strengthNeed,cardioNeed:need.cardioNeed}}
-const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hVac,hVacSet,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor};
+/* nearest named place, or "" when every candidate is farther than maxMi (so a trip does not get labelled as a home city) */
+function nearCity(lat,lon,cities,maxMi){let best="",bd=Infinity;if(!Array.isArray(cities))return"";
+  for(const c of cities){if(!c||c.length<3)continue;const d=haversineMi({lat:+lat,lon:+lon},{lat:+c[1],lon:+c[2]});if(d<bd){bd=d;best=String(c[0])}}
+  return bd<=maxMi?best:""}
+/* [lon,lat] points within mi of origin. Far pins stay on the map but do not force a continent-wide camera. */
+function pointsNear(origin,pts,mi){const near=[];for(const p of pts||[]){if(!p||p.length<2||!isFinite(+p[0])||!isFinite(+p[1]))continue;
+  if(haversineMi(origin,{lat:+p[1],lon:+p[0]})<=mi)near.push([+p[0],+p[1]])}return near.length?near:[[+origin.lon,+origin.lat]]}
+const SKEY="lifehud.snap.v1";
+function snapLoad(store){try{const o=JSON.parse(store.getItem(SKEY)||"null");if(!o||typeof o!=="object"||typeof o.at!=="number")return null;
+  const n={at:o.at};if(Array.isArray(o.missions))n.missions=o.missions;if(o.money&&typeof o.money==="object")n.money=o.money;if(o.health&&typeof o.health==="object")n.health=o.health;return n}catch(e){return null}}
+function snapSave(store,snap){const prev=snapLoad(store)||{},o={at:typeof snap.at==="number"?snap.at:typeof prev.at==="number"?prev.at:Date.now()};
+  const missions=snap.missions!==undefined?snap.missions:prev.missions,money=snap.money!==undefined?snap.money:prev.money,health=snap.health!==undefined?snap.health:prev.health;
+  if(Array.isArray(missions))o.missions=missions;if(money&&typeof money==="object")o.money=money;if(health&&typeof health==="object")o.health=health;
+  try{store.setItem(SKEY,JSON.stringify(o))}catch(e){}return o}
+function syncLabel(at,tz){if(!at)return "Offline";const t=new Date(at).toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit",...(tz?{timeZone:tz}:{})});return "Offline, last synced "+t}
+/* Outbox. done/dispatch collapse to the latest body per key. health stays one row per tap; the server drops a repeated op. */
+function qNorm(q){const out=[];if(!Array.isArray(q))return out;for(const x of q){if(!x||typeof x!=="object"||typeof x.id!=="string"||!/^[A-Za-z0-9_-]{8,40}$/.test(x.id))continue;
+  if(x.kind!=="done"&&x.kind!=="dispatch"&&x.kind!=="health")continue;if(!x.body||typeof x.body!=="object"||Array.isArray(x.body))continue;out.push({id:x.id,kind:x.kind,body:x.body})}return out.slice(-40)}
+function qPush(q,item){const list=qNorm(q).filter(x=>!(item.kind==="done"&&x.kind==="done"&&x.body.key===item.body.key)&&!(item.kind==="dispatch"&&x.kind==="dispatch"&&x.body.key===item.body.key)&&x.id!==item.id);
+  list.push({id:item.id,kind:item.kind,body:item.body});return qNorm(list)}
+function qSettle(q,id,code){if(code==="stop")return qNorm(q);return qNorm(q).filter(x=>x.id!==id)}
+function qRun(q,send){let cur=qNorm(q);const log=[];for(const item of cur.slice()){const code=send(item);log.push({id:item.id,code});if(code==="stop")break;cur=qSettle(cur,item.id,code)}return{q:cur,log}}
+const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hVac,hVacSet,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor,nearCity,pointsNear,snapLoad,snapSave,syncLabel,qNorm,qPush,qSettle,qRun};
 if(typeof module!=="undefined")module.exports=api;else Object.assign(root,api);
 })(typeof window!=="undefined"?window:globalThis);

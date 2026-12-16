@@ -143,7 +143,7 @@ test("current payloads still round-trip missions, ticks, money, and health", asy
   const ticked = await call(missions, { method: "GET", headers: { cookie: cookie() } });
   assert.equal(ticked.json.missions[0].done, true);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = L.hZone(Date.now(), "America/Boise").day;
   const mon = await call(money, { method: "POST", headers: { authorization: `Bearer ${SECRET}` }, body: { updated: new Date().toISOString(), netWorth: 8200, weekBudget: 400, weekSpent: 49, weekStart: today, transactions: [{ label: "Gym membership", amount: -49, date: today }] } });
   assert.equal(mon.statusCode, 200);
   assert.deepEqual(mon.json, { ok: true });

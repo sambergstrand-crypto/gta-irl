@@ -4,7 +4,6 @@ import weight, { isWeightRequest } from "./_lib/weight.mjs";
 import L from "../lib.js"; // shared pure rollover/caps logic (same file the browser runs)
 
 const TZ = "America/Boise"; // same zone the phone hook stamps; a bot day is that calendar
-const load = async (today) => L.hRollover(await getJSON("health.json"), today);
 // write only when a week actually rolled over: saves storage writes and stops a stale read overwriting a fresh log
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const bearer = (req) => req.headers.authorization || "";
@@ -104,7 +103,7 @@ export default async function handler(req, res) {
     if (hasVac) out.vacation = st.vacation || null;
     return send(res, 200, out);
   }
-  if (req.method === "GET") { // owner only; ?day=YYYY-MM-DD is the device's local day
+  if (req.method === "GET") { // owner only. ?day= is accepted only when it is the America/Boise day; a later device day does not roll the week.
     if (!hasSession(req)) return send(res, 401, { error: "locked" });
     const today = L.hToday(req.query?.day || new URL(req.url || "/", "http://x").searchParams.get("day"));
     const raw = await getJSON("health.json"), st = L.hRollover(raw, today); if (!same(raw, st)) await putJSON("health.json", st);
@@ -118,8 +117,13 @@ export default async function handler(req, res) {
     if (b.bad || !j || !["log", "undo"].includes(j.action) || !L.hTYPES.includes(j.type) || !L.hValidDay(j.day)) return send(res, 400, { error: "bad body" });
     const today = L.hToday(j.day);
     if (today !== j.day) return send(res, 400, { error: "bad day" });
-    const st = await load(today), next = (j.action === "log" ? L.hLog : L.hUndo)(st, j.type, j.day);
-    if (!next) return send(res, 400, { error: "refused" });
+    const op = typeof j.op === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(j.op) ? j.op : "";
+    const raw = await getJSON("health.json"), st = L.hRollover(raw, today);
+    if (!same(raw, st)) await putJSON("health.json", st);
+    if (op && Array.isArray(st.ops) && st.ops.includes(op)) return send(res, 200, st); // replay of a write the server already applied
+    const next0 = (j.action === "log" ? L.hLog : L.hUndo)(st, j.type, j.day);
+    if (!next0) return send(res, 400, { error: "refused" });
+    const next = op ? { ...next0, ops: [...(next0.ops || []).filter((x) => x !== op), op].slice(-40) } : next0;
     await putJSON("health.json", next);
     return send(res, 200, next);
   }

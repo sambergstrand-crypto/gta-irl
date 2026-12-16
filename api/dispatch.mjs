@@ -44,12 +44,14 @@ export default async function handler(req, res) {
     const day = L.hZone(Date.now()).day;
     const sent = bag(await getJSON(S));
     const prev = Object.hasOwn(sent, j.key) ? sent[j.key] : null;
+    const op = typeof j.op === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(j.op) ? j.op : "";
+    if (op && prev && prev.op === op) return send(res, 200, { ok: true, sentAt: prev.at }); // same tap retried offline; do not queue it twice
     if (prev && prev.day === day && j.resend !== true) return send(res, 409, { error: "sent" });
     const at = new Date().toISOString();
     const item = { missionId: j.key, title: mission.title, agent: { id: mission.agent.id, name: mission.agent.name }, goal: mission.goal, requestedAt: at };
     const cur = await getJSON(Q);
     const queue = (Array.isArray(cur) ? cur : []).concat([item]);
-    sent[j.key] = { at, day, name: mission.agent.name };
+    sent[j.key] = { at, day, name: mission.agent.name, ...(op ? { op } : {}) };
     const keep = Object.create(null);
     for (const [k, v] of Object.entries(sent).sort((x, y) => String(y[1].at).localeCompare(String(x[1].at))).slice(0, 50)) keep[k] = v;
     await putJSON(Q, queue.slice(-50));
