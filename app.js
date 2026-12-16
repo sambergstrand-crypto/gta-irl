@@ -105,16 +105,16 @@ let rot = q.get("rot")==="1"||(!q.has("rot")&&store.getItem("lifehud.rot")==="1"
 const shortSide=()=>Math.min(innerWidth,innerHeight);
 const isLand=()=>isReal()?innerWidth>innerHeight:rot;
 let tab = TABS.includes(q.get("tab"))?q.get("tab"):"map";
-let selM = 0, selPin=null, moving=null, userMoved=false, paramDone=false, bigMap=null, markers=[], mapwrap, bigRO=null;
+let selM = 0, selPin=null, moving=null, userMoved=false, paramDone=false, bigMap=null, markers=[], mapwrap, bigRO=null, dataOffline=false, gotNet=false, API=null, locked=false, lastLoad=0;
 
 /* ================= map ================= */
 const WORLD_BOUNDS=[[-116.85,43.40],[-115.95,43.85]];
 const CITY_FALLBACK=[["Boise",43.615,-116.2023],["Meridian",43.6121,-116.3915],["Eagle",43.6955,-116.3535],["Nampa",43.5407,-116.5635],["Caldwell",43.6629,-116.6874],["Kuna",43.4918,-116.4201],["Star",43.6921,-116.4932],["Garden City",43.6226,-116.238]];
 const dxy=(a,b)=>Math.hypot((a[0]-b[0])*80500,(a[1]-b[1])*111320);   // [lon,lat] metres (local approx)
-function nearestCityStatic(lat,lon){let b=1e18,n="Treasure Valley";for(const[c,la,lo]of CITY_FALLBACK){const d=dxy([lon,lat],[lo,la]);if(d<b){b=d;n=c}}return n}
+function nearestCityStatic(lat,lon){return nearCity(lat,lon,CITY_FALLBACK,40)}
 const mapOK=()=>typeof maplibregl!=="undefined"&&(!maplibregl.supported||maplibregl.supported());
 function showOffline(t){let e=$("#offline");if(!e){e=document.createElement("div");e.id="offline";e.className="glass";scr.appendChild(e)}e.textContent=t;e.style.display="block"}
-function hideOffline(){const e=$("#offline");if(e)e.style.display="none"}
+function hideOffline(){if(dataOffline)return;const e=$("#offline");if(e)e.style.display="none"}
 function nextMission(){return DATA.missions.find(m=>!m.done)||DATA.missions[0]}
 /* ---- where missions are: saved pins and one-off spots, grouped (one-offs within ~60 m merge) ---- */
 let selSet=false;   // true once the user picked a mission: it (not the next one) drives route + pill
@@ -195,7 +195,7 @@ function fitPts(pts,o){
   const opt={center:cam.center,zoom:cam.zoom,bearing:0};
   if(o&&o.animate)bigMap.easeTo({...opt,duration:900});else bigMap.jumpTo(opt);
 }
-const fitAll=()=>fitPts(allPoints());
+const fitAll=()=>fitPts(pointsNear(DATA.player,allPoints(),60));
 const scheduleFit=()=>later(()=>{bigMap.resize();if(!userMoved)fitAll()});
 function applyParams(){
   const z=q.get("z"),la=+q.get("lat"),lo=+q.get("lon");
@@ -209,11 +209,11 @@ function createMap(){
   if(bigMap||!mapwrap)return;
   if(!mapOK()){showOffline("Map offline");return}
   try{
-    bigMap=new maplibregl.Map({container:mapwrap,style:mapStyle(false),center:[-116.35,43.63],zoom:10,maxBounds:[[-117.1,43.2],[-115.7,44.0]],attributionControl:false,dragRotate:false,pitchWithRotate:false,touchPitch:false,renderWorldCopies:false,fadeDuration:0,maxPitch:60,maxZoom:18,bearingSnap:0});
+    bigMap=new maplibregl.Map({container:mapwrap,style:mapStyle(false),center:[DATA.player.lon,DATA.player.lat],zoom:12,attributionControl:false,dragRotate:false,pitchWithRotate:false,touchPitch:false,renderWorldCopies:false,fadeDuration:0,maxPitch:60,maxZoom:18,bearingSnap:0});
     window.bigMap=bigMap;
     bigMap.touchZoomRotate.disableRotation();
     bigMap.addControl(new maplibregl.AttributionControl({compact:true}),"bottom-right");
-    bigMap.on("error",e=>{if(e&&(e.sourceId==="openmaptiles"||/Failed to fetch|NetworkError/i.test(String(e.error&&e.error.message))))showOffline("Map offline")});
+    bigMap.on("error",e=>{if(!dataOffline&&e&&(e.sourceId==="openmaptiles"||/Failed to fetch|NetworkError/i.test(String(e.error&&e.error.message))))showOffline("Map offline")});
     bigMap.on("data",e=>{if(e.sourceId==="openmaptiles"&&e.isSourceLoaded)hideOffline()});
     bigMap.on("movestart",e=>{if(e.originalEvent)userMoved=true});
     bigMap.on("move",declutter);
@@ -259,8 +259,8 @@ async function playerStreet(lat,lon){
   return streetCache[key]=simplifyStreet(name);
 }
 function updateLoc(){
-  const P=DATA.player,s=$("#loc .s"),a=$("#loc .a");
-  if(a)a.textContent=nearestCityStatic(P.lat,P.lon);
+  const P=DATA.player,a=$("#loc .a"),s=$("#loc .s"),city=nearestCityStatic(P.lat,P.lon);
+  if(a)a.textContent=city;if(s&&!city)s.textContent="";
   playerStreet(P.lat,P.lon).then(n=>{const e=$("#loc .s");if(e&&n)e.textContent=n});
 }
 /* ---- pins ---- */
@@ -401,18 +401,19 @@ const BTN_ARROW='<svg viewBox="0 0 24 24"><path d="M12 2L21 22 12 17 3 22Z"/></s
 const BTN_CAR=CAR_SVG(26,16);
 
 /* ---- health: hand-logged workouts; state lives in /api/health (or localStorage on the static copy). Pure rules are in lib.js ---- */
-const HKEY="lifehud.health",day0=()=>dayStamp();
+const HKEY="lifehud.health",day0=()=>hZone(Date.now()).day; // health, streaks and "sent today" stay on the Boise calendar
 let HS=hNew(day0());
 function hSaveLocal(){try{store.setItem(HKEY,JSON.stringify(HS))}catch(e){}}
 function hSeen(){const k="lifehud.hlv",o=+store.getItem(k)||0;if(o&&o!==HS.level)toast(HS.level>o?"LEVEL UP: "+HS.level:"LEVEL DOWN: "+HS.level);try{store.setItem(k,String(HS.level))}catch(e){}}
 async function loadHealth(){const t=day0();
-  try{if(API){const r=await fetch("api/health?day="+t,{cache:"no-store",credentials:"include"});if(!r.ok)return;HS=hRollover(await r.json(),t)}
-  else{let o=null;try{o=JSON.parse(store.getItem(HKEY))}catch(e){}HS=hRollover(o,t);hSaveLocal()}}catch(e){return}
+  try{if(API){await flushQueue();const r=await fetch("api/health?day="+t,{cache:"no-store",credentials:"include"});if(!r.ok)throw 0;HS=hRollover(await r.json(),t);snapSave(store,{at:Date.now(),health:HS});clearDataOffline()}
+  else{let o=null;try{o=JSON.parse(store.getItem(HKEY))}catch(e){}HS=hRollover(o,t);hSaveLocal()}}catch(e){const s=snapLoad(store);if(s&&s.health)HS=hRollover(s.health,t);else{let o=null;try{o=JSON.parse(store.getItem(HKEY))}catch(err){}HS=hRollover(o||hNew(t),t)}if(API)markOffline();hSeen();renderUI();return}
   hSeen();renderUI()}
 const loadCar=pullCar;
 function hAct(action,type){const t=day0(),prev=HS,nx=(action==="log"?hLog:hUndo)(hRollover(HS,t),type,t);if(!nx)return;HS=nx;renderUI();
   if(!API)return hSaveLocal();
-  fetch("api/health",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({action,type,day:t})}).then(r=>{if(!r.ok)throw 0}).catch(()=>{HS=prev;renderUI();toast("Could not save")})}
+  const op=qId();
+  sendWrite({id:op,kind:"health",body:{action,type,day:t,op}}).then(s=>{if(s==="queued")snapSave(store,{health:HS})}).catch(()=>{HS=prev;renderUI();toast("Could not save")})}
 /* glow cards: ring gauge left, condensed title + one light line right; colour via --c */
 function gcard(col,frac,center,title,sub,o={}){
   return `<div class="gc${o.sm?" sm":""}${o.on?" on":""}${o.tap?" tap":""}" style="--c:${col}" ${o.attr||""}${o.tap?' role="button" tabindex="0"':""}><span class="gr"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="6"/><circle cx="22" cy="22" r="17" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(0,Math.min(100,frac*100))} 100" transform="rotate(-90 22 22)"/></svg><i>${center}</i></span><span class="gt"><b>${title}</b><em>${sub}</em></span>${o.extra||""}</div>`}
@@ -444,25 +445,23 @@ const SENTK="lifehud.sent";
 function sentDay(key){try{const o=JSON.parse(store.getItem(SENTK)||"{}");return o&&typeof o[key]==="string"?o[key]:""}catch(e){return""}}
 function rememberSent(key,day){try{const o=JSON.parse(store.getItem(SENTK)||"{}");const n=o&&typeof o==="object"?o:{};if(day)n[key]=day;else delete n[key];store.setItem(SENTK,JSON.stringify(n))}catch(e){}}
 function sendRow(m,i){if(!m||m.done||!m.canSend||!m.agent)return"";const name=m.agent.name;
-  if(sentDay(m.key)===dayStamp())return`<span class="snd"><span class="sent">Sent to ${name}</span><button type="button" class="rs" data-rs="${i}">Resend</button></span>`;
+  if(sentDay(m.key)===day0())return`<span class="snd"><span class="sent">Sent to ${name}</span><button type="button" class="rs" data-rs="${i}">Resend</button></span>`;
   return`<button type="button" class="sa" data-sa="${i}">Send to ${name}</button>`}
 function wireSend(root){if(!root)return;root.querySelectorAll(".sa").forEach(e=>e.onclick=ev=>{ev.stopPropagation();sendToAgent(+e.dataset.sa,false)});
   root.querySelectorAll(".rs").forEach(e=>e.onclick=ev=>{ev.stopPropagation();sendToAgent(+e.dataset.rs,true)})}
-function sendToAgent(i,resend){const m=DATA.missions[i];if(!m||m.done||!m.canSend||!m.agent)return;if(sentDay(m.key)===dayStamp()&&!resend)return;
-  const was=sentDay(m.key);rememberSent(m.key,dayStamp());if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);if(!API)return;
-  fetch("api/dispatch",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({key:m.key,resend:!!resend})})
-    .then(r=>{if(r.status===409)return;if(!r.ok)throw 0})
-    .catch(()=>{rememberSent(m.key,was);if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);toast("Could not send")})}
+function sendToAgent(i,resend){const m=DATA.missions[i];if(!m||m.done||!m.canSend||!m.agent)return;if(sentDay(m.key)===day0()&&!resend)return;
+  const was=sentDay(m.key),op=qId();rememberSent(m.key,day0());if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);if(!API)return;
+  sendWrite({id:op,kind:"dispatch",body:{key:m.key,resend:!!resend,op}}).catch(()=>{rememberSent(m.key,was);if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);toast("Could not send")})}
 /* mark done: optimistic, saved via POST api/done (static copy without /api: session-only); reverts + toast on failure */
 function setDone(i,v){const m=DATA.missions[i];if(!m||m.done===v)return;const was=[m.done,m.overdue,DATA.overdueTasks];
   if(v){m._od=m.overdue;m.done=true;m.overdue=false}else{m.done=false;m.overdue=!!m._od}
   DATA.overdueTasks=DATA.missions.filter(x=>x.overdue&&!x.done).length;
   const lst=cardEl&&cardEl.querySelector(".lst");if(lst)hideCard();else if(cardEl)showCard(i);
   renderUI();if(bigMap)updateRoute();
-  if(API)fetch("api/done",{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify({key:m.key,done:v})})
-    .then(r=>{if(!r.ok)throw 0}).catch(()=>{[m.done,m.overdue,DATA.overdueTasks]=was;if(cardEl&&!lst)showCard(i);renderUI();toast("Could not save")})}
+  if(API)sendWrite({id:qId(),kind:"done",body:{key:m.key,done:v}})
+    .catch(()=>{[m.done,m.overdue,DATA.overdueTasks]=was;if(cardEl&&!lst)showCard(i);renderUI();toast("Could not save")})}
 /* ---- stat detail card: every number shown comes from the same lib result the percent comes from ---- */
-let statSel=null;const hhmm=()=>{const d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")};
+let statSel=null;const hhmm=()=>hZone(Date.now()).time; // routine clocks (wake by 06:45) are Boise, not the phone's zone
 const stam=()=>hStamina(hRollover(HS,day0()),day0(),DATA.missions.filter(m=>m.done).length);
 const dl=d=>(d<0?"-":"+")+hR1(Math.abs(d))+"%";
 function statInfo(n){const s=hRollover(HS,day0()),t=day0();
@@ -542,7 +541,7 @@ function renderUI(){
    <div id="stars"><div class="sr">${stars}</div>${DATA.overdueTasks?'<div class="sl">OVERDUE</div>':""}</div>
    <div id="cluster">${barRow("heart",PAL3[0],hNums(hRollover(HS,day0()),day0()).healthPct,{w:70,mid:4,lv:"LV "+HS.level})}${barRow("bolt",PAL3[1],stam().pct/100,{w:110})}${barRow("eye",PAL3[2],hAll().f.focusPct,{w:84})}
     <div class="rings"><div class="rg">${ringSave()}<span>${MONEY?mcash(MONEY.netWorth):cash(DATA.savings)}</span></div><div class="rg">${ringCash()}<span${MONEY&&bLeft()<0?' class="neg"':""}>${MONEY?mcash(bLeft()):cash(DATA.cash)}</span></div></div></div>
-   <div id="loc"><div class="nb">N</div><div><div class="s">Treasure Valley</div><div class="a">${esc(nearestCityStatic(DATA.player.lat,DATA.player.lon))}</div><div class="t">${DATA.weekday} ${DATA.time}</div></div></div>
+   <div id="loc"><div class="nb">N</div><div><div class="s">${nearestCityStatic(DATA.player.lat,DATA.player.lon)?"Treasure Valley":""}</div><div class="a">${esc(nearestCityStatic(DATA.player.lat,DATA.player.lon))}</div><div class="t">${DATA.weekday} ${DATA.time}</div></div></div>
    <div id="btns"><button id="recentre" aria-label="recentre">${BTN_ARROW}</button><button id="park" aria-label="find my car">${BTN_CAR}</button></div>
    ${tab==="map"?"":`<div id="panel" class="glass"><div class="ph"><h2>${TITLES[tab]}</h2></div><div class="pb">${panelBody()}</div></div>`}${tab==="stats"&&statSel?statCard():""}`;
   ui.querySelectorAll("[data-stat]").forEach(e=>{e.classList.toggle("sel",e.dataset.stat===statSel)});
@@ -596,13 +595,16 @@ addEventListener("resize",onSizeSoon);addEventListener("orientationchange",onSiz
 if(window.visualViewport)visualViewport.addEventListener("resize",onSizeSoon);
 try{matchMedia("(orientation: landscape)").addEventListener("change",onSizeSoon)}catch(e){}
 mapwrap=document.createElement("div");mapwrap.id="mapwrap";scr.prepend(mapwrap);
+function loadPlayer(){if(q.has("lat"))return;try{const o=JSON.parse(store.getItem("lifehud.loc")||"null");if(o&&typeof o.lat==="number"&&typeof o.lon==="number"&&Math.abs(o.lat)<=90&&Math.abs(o.lon)<=180)DATA.player={lat:o.lat,lon:o.lon}}catch(e){}}
+function savePlayer(p){DATA.player={lat:p.lat,lon:p.lon};try{store.setItem("lifehud.loc",JSON.stringify(DATA.player))}catch(e){}}
+loadPlayer();
 render();createMap();
 /* Missions come from the bot. Two modes:
    - Static-only copy (no /api): reads the public missions.json, exactly as before.
    - Hosted copy (/api present): the private list lives on the server; a passkey lock screen guards it.
    HONEST NOTE: the lock screen only guards the private DATA on the server (GET /api/missions needs a session cookie).
    The static files (this code, the page) are public and contain no private data. */
-let API=null,locked=false,lastLoad=0;/* API: null = not checked yet, false = absent, true = present */
+/* API: null = not checked yet, false = absent, true = present */
 /* a setup link may carry the code in the URL fragment (#setup=...): fragments are never sent to the server; strip it right away */
 const SETUP=(/[#&]setup=([\w-]+)/.exec(location.hash)||[])[1]||"";if(SETUP)try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}
 async function apiPost(path,body){const r=await fetch("api/"+path,{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify(body||{})});
@@ -624,9 +626,23 @@ function showLock(registered){locked=true;let L=document.getElementById("lock");
     const resp=await SimpleWebAuthnBrowser.startRegistration({optionsJSON:o});await apiPost("passkey/register-verify",{response:resp});code.value="";await login()}
     catch(e){msg(/code|locked|closed/.test(e.message)?e.message:"Setup failed")}};
 }
-async function initGate(){try{const r=await fetch("api/session",{cache:"no-store",credentials:"include"});
-  const j=r.ok?await r.json():null;if(!j||typeof j.session!=="boolean"){API=false;return loadMissions()}
-  API=true;if(j.session)loadMissions();else showLock(j.registered)}catch(e){API=false;loadMissions()}}
+const QKEY="lifehud.outbox.v1",qId=()=>(Date.now().toString(36)+Math.random().toString(36).slice(2,8)).replace(/[^A-Za-z0-9_-]/g,"").slice(0,40);
+function qRead(){try{return qNorm(JSON.parse(store.getItem(QKEY)||"[]"))}catch(e){return []}}
+function qWrite(q){try{store.setItem(QKEY,JSON.stringify(qNorm(q)))}catch(e){}}
+function markOffline(){dataOffline=true;const s=snapLoad(store);showOffline(syncLabel(s&&s.at))}
+function clearDataOffline(){if(!dataOffline)return;dataOffline=false;const e=$("#offline");if(e)e.style.display="none"}
+function pathFor(k){return k==="done"?"api/done":k==="dispatch"?"api/dispatch":"api/health"}
+async function postItem(item){const r=await fetch(pathFor(item.kind),{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify(item.body)});
+  if(r.ok)return "ok";if(item.kind==="dispatch"&&r.status===409)return "dup";if(r.status===401){showLock(true);return "stop"}if(r.status>=500||r.status===403)return "stop";return "drop"}
+async function sendWrite(item){if(typeof navigator!=="undefined"&&navigator.onLine===false){qWrite(qPush(qRead(),item));markOffline();return "queued"}
+  try{const code=await postItem(item);if(code==="ok"||code==="dup")return "ok";if(code==="stop"){qWrite(qPush(qRead(),item));markOffline();return "queued"}throw 0}catch(e){if(e===0)throw e;qWrite(qPush(qRead(),item));markOffline();return "queued"}}
+let flushing=false;
+async function flushQueue(){if(flushing||(typeof navigator!=="undefined"&&navigator.onLine===false))return;flushing=true;try{let n=0;while(n++<40){const q=qRead();if(!q.length)return;const id=q[0].id;let code;try{code=await postItem(q[0])}catch(e){code="stop"}qWrite(qSettle(qRead(),id,code));if(code==="stop"){markOffline();return}}}finally{flushing=false}}
+function applySnap(s){if(!s)return;if(Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length}if(s.money)MONEY=s.money;if(s.health)HS=hRollover(s.health,day0());renderUI()}
+async function initGate(){if(typeof navigator!=="undefined"&&navigator.onLine===false){const s=snapLoad(store);if(s&&(s.missions||s.money||s.health)){API=true;applySnap(s);markOffline();return}API=false;return loadMissions()}
+  try{const r=await fetch("api/session",{cache:"no-store",credentials:"include"});
+  const j=r.ok?await r.json():null;if(!j||typeof j.session!=="boolean"){const s=snapLoad(store);if(s&&(s.missions||s.money||s.health)){API=true;applySnap(s);markOffline();return loadMissions()}API=false;return loadMissions()}
+  API=true;if(j.session)loadMissions();else showLock(j.registered)}catch(e){const s=snapLoad(store);if(s&&(s.missions||s.money||s.health)){API=true;applySnap(s);markOffline()}else API=false;loadMissions()}}
 /* ---- payday banner: queue + one at a time; only opaque hashes are remembered on the device ---- */
 const PAYK="lifehud.paid",payQ=[];let paying=false;
 function checkPayday(m){if(locked)return;let seen=null;try{seen=JSON.parse(store.getItem(PAYK))}catch(e){}
@@ -639,18 +655,27 @@ function playPay(){if(paying||locked||!payQ.length)return;const p=payQ.shift(),c
   const b=el.querySelector("b"),t0=performance.now(),D=1200;
   if(!calm){const f=t=>{if(done)return;const k=Math.min(1,(t-t0)/D);b.textContent=cash(Math.round(p.amount*(1-(1-k)**3)*100)/100);if(k<1)requestAnimationFrame(f);else scr.classList.remove("paying")};requestAnimationFrame(f)}
   setTimeout(()=>el.classList.add("out"),calm?2600:D+2000);setTimeout(end,calm?3000:D+2400)}
-async function loadMoney(){try{const r=await fetch(API?"api/money":"money.json",{cache:"no-store",credentials:"include"});if(!r.ok)return;const m=cleanMoney(await r.json());if(m)checkPayday(m);if(!m||JSON.stringify(m)===JSON.stringify(MONEY))return;MONEY=m;renderUI()}catch(e){}}
-async function loadMissions(){if(API===null||locked)return;loadHealth();loadCar();loadMoney();if(API)loadPins().then(askHome);lastLoad=Date.now();try{const r=await fetch(API?"api/missions":"missions.json",{cache:"no-store",credentials:"include"});
-  if(API&&r.status===401){showLock(true);return}if(!r.ok)return;const l=cleanMissions(await r.json());if(!l)return;
+async function loadMoney(){try{const r=await fetch(API?"api/money":"money.json",{cache:"no-store",credentials:"include"});if(!r.ok)throw 0;const m=cleanMoney(await r.json());if(m)checkPayday(m);if(API&&m)snapSave(store,{at:Date.now(),money:m});if(!m||JSON.stringify(m)===JSON.stringify(MONEY))return;MONEY=m;renderUI()}catch(e){const s=API&&snapLoad(store);if(s&&s.money&&!MONEY){MONEY=s.money;renderUI()}if(API)markOffline()}}
+async function loadMissions(){if(API===null||locked)return;if(typeof navigator!=="undefined"&&navigator.onLine===false){const s=snapLoad(store);if(s)applySnap(s);if(API)markOffline();return}loadHealth();loadCar();loadMoney();if(API)loadPins().then(askHome);lastLoad=Date.now();try{const r=await fetch(API?"api/missions":"missions.json",{cache:"no-store",credentials:"include"});
+  if(API&&r.status===401){showLock(true);return}if(!r.ok)throw 0;const l=cleanMissions(await r.json());if(!l)throw 0;gotNet=true;if(API)snapSave(store,{at:Date.now(),missions:l});clearDataOffline();
   if(JSON.stringify(l)===JSON.stringify(DATA.missions))return;
-  DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap)updateRoute()}catch(e){}}
+  DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap)updateRoute()}catch(e){const s=!gotNet&&snapLoad(store);if(s&&Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length;selM=Math.min(selM,s.missions.length-1);renderUI()}if(API)markOffline()}}
 /* poll at most hourly and only while visible; refresh on becoming visible after 10+ minutes */
 initGate();setInterval(()=>{if(document.visibilityState==="visible")loadMissions()},3600000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&Date.now()-lastLoad>600000)loadMissions()});
-/* live location: follow the device GPS once it has moved ~25 m (skipped when ?lat= pins the spot for testing) */
-try{if(navigator.geolocation&&!new URLSearchParams(location.search).has("lat"))navigator.geolocation.watchPosition(p=>{
-  const n={lat:p.coords.latitude,lon:p.coords.longitude};if(haversineMi(DATA.player,n)<0.015)return;
-  DATA.player=n;if(bigMap){buildMarkers();updateRoute()}updateLoc();
-},()=>{},{enableHighAccuracy:true,maximumAge:15000})}catch(e){}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(Date.now()-lastLoad>600000)loadMissions()});
+/* live location. A denied or missing fix keeps the last saved spot, or the Work pin if this phone has never had one. No city is invented. */
+function onPos(p){
+  const n={lat:p.coords.latitude,lon:p.coords.longitude};if(!isFinite(n.lat)||!isFinite(n.lon)||Math.abs(n.lat)>90||Math.abs(n.lon)>180||haversineMi(DATA.player,n)<0.015)return;
+  const far=haversineMi(DATA.player,n)>30;savePlayer(n);if(bigMap){buildMarkers();updateRoute();if(far&&!userMoved)later(()=>fitAll())}updateLoc();
+}
+try{if(navigator.geolocation&&!q.has("lat")){
+  const keep=()=>{};
+  navigator.geolocation.watchPosition(onPos,keep,{enableHighAccuracy:false,maximumAge:120000,timeout:10000});
+  navigator.geolocation.watchPosition(onPos,keep,{enableHighAccuracy:true,maximumAge:60000,timeout:20000});
+}}catch(e){}
 
 {const pv=parseFloat(q.get("payday"));if(isFinite(pv)&&pv>0&&pv<1e8){payQ.push({amount:Math.round(pv*100)/100,label:"Test payday"});setTimeout(playPay,600)}}
+addEventListener("online",()=>{if(API)flushQueue().then(()=>loadMissions())});
+if("serviceWorker" in navigator&&location.protocol.startsWith("http")){const had=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>r.update().catch(()=>{})).catch(()=>{});
+  if(had)navigator.serviceWorker.addEventListener("controllerchange",()=>{try{if(sessionStorage.getItem("lh.sw"))return;sessionStorage.setItem("lh.sw","1")}catch(e){}location.reload()})}
