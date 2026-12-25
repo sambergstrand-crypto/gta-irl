@@ -18,7 +18,55 @@ const bearer = (req) => req.headers.authorization || "";
 // A bad type, count, time, or a day outside today-35..today rejects the whole body.
 // protein stays this daily log (135–150 g). The phone stack event writes creatine only.
 // vacation is an inclusive America/Boise date range stored on health state. Gym slots and Morning Stack pause inside it.
+// {"oura":{updated, days:[...], weight?}} replaces the stored ring snapshot. {"oura":null} clears it. logs and vacation stay put.
 const WAKE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const ISO_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const scoreOk = (v) => v == null || (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100);
+const isoOk = (v) => v == null || (typeof v === "string" && ISO_TZ.test(v) && Number.isFinite(Date.parse(v)));
+function cleanOura(v) {
+  if (v == null) return { value: null };
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "bad oura" };
+  if (typeof v.updated !== "string" || !ISO_TZ.test(v.updated) || !Number.isFinite(Date.parse(v.updated))) return { error: "bad oura" };
+  if (!Array.isArray(v.days) || v.days.length > 14) return { error: "bad oura" };
+  const days = [];
+  for (const e of v.days) {
+    if (!e || typeof e !== "object" || Array.isArray(e) || !L.hValidDay(e.day)) return { error: "bad oura" };
+    if (!scoreOk(e.readiness) || !scoreOk(e.sleep) || !isoOk(e.bedtimeStart) || !isoOk(e.bedtimeEnd)) return { error: "bad oura" };
+    if (!(e.steps == null || (Number.isInteger(e.steps) && e.steps >= 0))) return { error: "bad oura" };
+    days.push({
+      day: e.day,
+      readiness: e.readiness == null ? null : e.readiness,
+      sleep: e.sleep == null ? null : e.sleep,
+      bedtimeStart: e.bedtimeStart == null ? null : e.bedtimeStart,
+      bedtimeEnd: e.bedtimeEnd == null ? null : e.bedtimeEnd,
+      steps: e.steps == null ? null : e.steps
+    });
+  }
+  const out = { updated: v.updated, days };
+  if (v.weight != null) {
+    const w = v.weight;
+    if (!w || typeof w !== "object" || Array.isArray(w) || typeof w.latestLb !== "number" || !Number.isFinite(w.latestLb)) return { error: "bad oura" };
+    if (!(w.delta7dLb == null || (typeof w.delta7dLb === "number" && Number.isFinite(w.delta7dLb)))) return { error: "bad oura" };
+    if (!L.hValidDay(w.asOf)) return { error: "bad oura" };
+    out.weight = { latestLb: w.latestLb, delta7dLb: w.delta7dLb == null ? null : w.delta7dLb, asOf: w.asOf };
+  }
+  return { value: out };
+}
+function scaleFrom(entries, today) {
+  const rows = (Array.isArray(entries) ? entries : []).filter((e) => e && L.hValidDay(e.day) && e.day <= today && typeof e.weight_lb === "number" && Number.isFinite(e.weight_lb))
+    .sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0);
+  if (!rows.length) return null;
+  const latest = rows.at(-1), want = L.hAdd(latest.day, -7);
+  let prev = null;
+  for (const e of rows) if (e.day <= want) prev = e;
+  return { latestLb: latest.weight_lb, delta7dLb: prev ? Math.round((latest.weight_lb - prev.weight_lb) * 10) / 10 : null, asOf: latest.day };
+}
+async function withScale(st, today) {
+  if (st && st.oura && st.oura.weight) return st;
+  const raw = await getJSON("weight.json");
+  const scale = scaleFrom(raw && raw.entries, today);
+  return scale ? { ...st, scale } : st;
+}
 function cleanLogs(j, today) {
   if (!j || typeof j !== "object" || Array.isArray(j) || !Array.isArray(j.logs)) return { error: "bad shape" };
   if (j.logs.length > 40) return { error: "too many" };
@@ -60,15 +108,15 @@ export default async function handler(req, res) {
     const today = L.hZone(Date.now(), TZ).day;
     if (req.method === "GET") {
       const raw = await getJSON("health.json"), st = L.hRollover(raw, today); if (!same(raw, st)) await putJSON("health.json", st);
-      return send(res, 200, { ...st, counts: countsOf(st), week: L.hWeek(st) });
+      return send(res, 200, { ...(await withScale(st, today)), counts: countsOf(st), week: L.hWeek(st) });
     }
     if (req.method !== "POST") return send(res, 405, { error: "method" });
     const b = await readBody(req, 8 * 1024);
     if (b.tooBig) return send(res, 413, { error: "too large" });
     if (b.bad) return send(res, 400, { error: "bad json" });
     const j = b.json, obj = !!j && typeof j === "object" && !Array.isArray(j);
-    const hasVac = obj && Object.hasOwn(j, "vacation"), hasLogs = obj && Array.isArray(j.logs);
-    if (!hasLogs && !hasVac) return send(res, 400, { error: cleanLogs(j, today).error || "bad shape" });
+    const hasVac = obj && Object.hasOwn(j, "vacation"), hasLogs = obj && Array.isArray(j.logs), hasOura = obj && Object.hasOwn(j, "oura");
+    if (!hasLogs && !hasVac && !hasOura) return send(res, 400, { error: cleanLogs(j, today).error || "bad shape" });
     let logs = [];
     if (hasLogs) {
       const c = cleanLogs(j, today);
@@ -81,6 +129,12 @@ export default async function handler(req, res) {
       const next = L.hVacSet(st, j.vacation);
       if (!next) return send(res, 400, { error: "bad vacation" });
       st = next;
+    }
+    if (hasOura) {
+      const c = cleanOura(j.oura);
+      if (c.error) return send(res, 400, { error: c.error });
+      if (c.value == null) { if (st.oura) { st = { ...st }; delete st.oura; } }
+      else st = { ...st, oura: c.value };
     }
     const iso = new Date().toISOString(), rows = collapse(logs), counts = [], wakes = [];
     for (const e of rows) {
@@ -101,13 +155,14 @@ export default async function handler(req, res) {
     const out = { ok: true, level: st.level };
     if (hasLogs) { out.counts = counts; out.wakes = wakes; }
     if (hasVac) out.vacation = st.vacation || null;
+    if (hasOura) out.oura = st.oura || null;
     return send(res, 200, out);
   }
   if (req.method === "GET") { // owner only. ?day= is accepted only when it is the America/Boise day; a later device day does not roll the week.
     if (!hasSession(req)) return send(res, 401, { error: "locked" });
     const today = L.hToday(req.query?.day || new URL(req.url || "/", "http://x").searchParams.get("day"));
     const raw = await getJSON("health.json"), st = L.hRollover(raw, today); if (!same(raw, st)) await putJSON("health.json", st);
-    return send(res, 200, st);
+    return send(res, 200, await withScale(st, today));
   }
   if (req.method === "POST") {
     if (!hasSession(req)) return send(res, 401, { error: "locked" });
@@ -120,12 +175,12 @@ export default async function handler(req, res) {
     const op = typeof j.op === "string" && /^[A-Za-z0-9_-]{8,40}$/.test(j.op) ? j.op : "";
     const raw = await getJSON("health.json"), st = L.hRollover(raw, today);
     if (!same(raw, st)) await putJSON("health.json", st);
-    if (op && Array.isArray(st.ops) && st.ops.includes(op)) return send(res, 200, st); // replay of a write the server already applied
+    if (op && Array.isArray(st.ops) && st.ops.includes(op)) return send(res, 200, await withScale(st, today)); // replay of a write the server already applied
     const next0 = (j.action === "log" ? L.hLog : L.hUndo)(st, j.type, j.day);
     if (!next0) return send(res, 400, { error: "refused" });
     const next = op ? { ...next0, ops: [...(next0.ops || []).filter((x) => x !== op), op].slice(-40) } : next0;
     await putJSON("health.json", next);
-    return send(res, 200, next);
+    return send(res, 200, await withScale(next, today));
   }
   send(res, 405, { error: "method" });
 }
