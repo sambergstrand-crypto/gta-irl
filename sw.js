@@ -1,5 +1,5 @@
 /* App shell only. API responses stay on the network (they carry the session cookie, not a key we would copy). */
-const VER = "lh-shell-2";
+const VER = "lh-shell-3";
 const ASSETS = ["/", "/index.html", "/app.js", "/app.css", "/lib.js", "/map-style.js", "/world.svg", "/apple-touch-icon.png", "/vendor/maplibre/maplibre-gl.js", "/vendor/maplibre/maplibre-gl.css", "/vendor/simplewebauthn-browser.js", "/vendor/vt/pbf.js", "/vendor/vt/vector-tile.js"];
 
 self.addEventListener("install", (e) => {

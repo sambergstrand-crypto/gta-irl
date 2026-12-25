@@ -570,6 +570,252 @@ test("bot sets and clears vacation on /api/health without changing log writes", 
   assert.equal((await getJSON("health.json")).vacation, undefined);
 });
 
+const OURA_DAY = {
+  day: "2026-12-26",
+  readiness: 84,
+  sleep: 81,
+  bedtimeStart: "2026-12-25T22:18:00-07:00",
+  bedtimeEnd: "2026-12-26T06:32:00-07:00",
+  steps: 8420
+};
+const ouraBody = (extra = {}) => ({
+  oura: {
+    updated: "2026-12-26T07:05:00-07:00",
+    days: [OURA_DAY],
+    weight: { latestLb: 184.8, delta7dLb: -0.6, asOf: "2026-12-26" },
+    ...extra
+  }
+});
+const withOura = (st, oura) => ({ ...st, oura });
+
+test("POST /api/health accepts oura alone or with logs and vacation, replaces it, and oura null clears it", async () => {
+  await putJSON("health.json", L.hNew(today));
+  const alone = await call({ method: "POST", headers: auth(), body: ouraBody() });
+  assert.equal(alone.statusCode, 200);
+  assert.equal(alone.json.ok, true);
+  let saved = await getJSON("health.json");
+  assert.equal(saved.oura.days[0].readiness, 84);
+  assert.equal(saved.oura.days[0].sleep, 81);
+  assert.equal(saved.oura.weight.latestLb, 184.8);
+  assert.equal(saved.log.length, 0);
+
+  const logged = await call({ method: "POST", headers: auth(), body: { logs: [{ day: today, type: "protein", count: 1 }], vacation: VAC } });
+  assert.equal(logged.statusCode, 200);
+  saved = await getJSON("health.json");
+  assert.equal(nOf(saved, "protein", today), 1);
+  assert.deepEqual(saved.vacation, VAC);
+  assert.equal(saved.oura.days[0].steps, 8420);
+
+  const mixed = await call({ method: "POST", headers: auth(), body: { ...ouraBody({ days: [{ ...OURA_DAY, day: today, readiness: 70, steps: 9001 }] }), logs: [{ day: today, type: "creatine", count: 1 }] } });
+  assert.equal(mixed.statusCode, 200);
+  saved = await getJSON("health.json");
+  assert.equal(saved.oura.days[0].readiness, 70);
+  assert.equal(saved.oura.days[0].steps, 9001);
+  assert.equal(nOf(saved, "protein", today), 1);
+  assert.equal(nOf(saved, "creatine", today), 1);
+  assert.deepEqual(saved.vacation, VAC);
+
+  const replay = await call({ method: "POST", headers: auth(), body: ouraBody({ days: [{ ...OURA_DAY, day: today, readiness: 70, steps: 9001 }] }) });
+  assert.equal(replay.statusCode, 200);
+  assert.deepEqual((await getJSON("health.json")).oura.days, saved.oura.days);
+  assert.equal(nOf(await getJSON("health.json"), "protein", today), 1);
+  assert.deepEqual((await getJSON("health.json")).vacation, VAC);
+
+  const got = await call({ method: "GET", headers: auth() });
+  assert.equal(got.json.oura.days[0].readiness, 70);
+  const owner = await call({ method: "GET", headers: { cookie: cookie() }, url: `/?day=${today}` });
+  assert.equal(owner.json.oura.weight.latestLb, 184.8);
+  assert.equal(L.hRollover(owner.json, today).oura.days[0].steps, 9001);
+
+  const cleared = await call({ method: "POST", headers: auth(), body: { oura: null } });
+  assert.equal(cleared.statusCode, 200);
+  saved = await getJSON("health.json");
+  assert.equal(saved.oura, undefined);
+  assert.equal(nOf(saved, "protein", today), 1);
+  assert.deepEqual(saved.vacation, VAC);
+});
+
+test("bot oura writes reject junk and leave logs and vacation untouched", async () => {
+  await putJSON("health.json", { ...L.hLog(L.hNew(today), "protein", today), vacation: VAC, oura: ouraBody().oura });
+  const before = await getJSON("health.json");
+  const bad = [
+    { oura: { updated: "nope", days: [] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: "nope" } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: Array.from({ length: 15 }, (_, i) => ({ day: L.hAdd(today, -i), readiness: 80, sleep: 80, bedtimeStart: null, bedtimeEnd: null, steps: 1 })) } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [{ day: "2026-02-31", readiness: 80, sleep: 80, bedtimeStart: null, bedtimeEnd: null, steps: 1 }] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [{ ...OURA_DAY, readiness: 101 }] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [{ ...OURA_DAY, sleep: -1 }] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [{ ...OURA_DAY, steps: 1.5 }] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [{ ...OURA_DAY, steps: -1 }] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [{ ...OURA_DAY, bedtimeStart: "2026-12-25T22:18:00" }] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [{ ...OURA_DAY, bedtimeEnd: "tomorrow" }] } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [OURA_DAY], weight: { latestLb: "184", delta7dLb: -0.6, asOf: "2026-12-26" } } },
+    { oura: { updated: "2026-12-26T07:05:00-07:00", days: [OURA_DAY], weight: { latestLb: 184.8, delta7dLb: -0.6, asOf: "26-12-2026" } } }
+  ];
+  for (const body of bad) {
+    const r = await call({ method: "POST", headers: auth(), body });
+    assert.equal(r.statusCode, 400, JSON.stringify(body));
+  }
+  assert.deepEqual(await getJSON("health.json"), before);
+
+  const locked = await call({ method: "POST", headers: {}, body: ouraBody() });
+  assert.equal(locked.statusCode, 401);
+  const session = await call({ method: "POST", headers: { origin: "http://localhost:3000", cookie: cookie() }, body: ouraBody() });
+  assert.equal(session.statusCode, 400);
+  assert.deepEqual(await getJSON("health.json"), before);
+});
+
+test("Stamina uses today's Oura readiness clamped to 10..100, else the existing start, and keeps drains", () => {
+  const day = "2026-12-10";
+  const ready = withOura(L.hNew(day), { updated: "2026-12-10T07:00:00-07:00", days: [{ day, readiness: 84, sleep: null, bedtimeStart: null, bedtimeEnd: null, steps: null }] });
+  assert.equal(L.hStamina(ready, day, 0).start, 84);
+  assert.equal(L.hStamina(ready, day, 0).pct, 84);
+  assert.equal(L.hStamina(ready, day, 1).pct, 76);
+  const worked = L.hLog(ready, "strength", day);
+  assert.equal(L.hStamina(worked, day, 1).pct, 56);
+
+  const low = withOura(L.hNew(day), { updated: "2026-12-10T07:00:00-07:00", days: [{ day, readiness: 4, sleep: 90, bedtimeStart: null, bedtimeEnd: null, steps: null }] });
+  assert.equal(L.hStamina(low, day, 0).start, 10);
+  const high = withOura(L.hNew(day), { updated: "2026-12-10T07:00:00-07:00", days: [{ day, readiness: 100, sleep: 90, bedtimeStart: null, bedtimeEnd: null, steps: null }] });
+  assert.equal(L.hStamina(high, day, 0).start, 100);
+
+  const noReady = withOura(L.hNew(day), { updated: "2026-12-10T07:00:00-07:00", days: [{ day, readiness: null, sleep: 90, bedtimeStart: null, bedtimeEnd: null, steps: 8000 }] });
+  assert.equal(L.hStamina(noReady, day, 0).start, 90);
+  assert.equal(L.hStamina(L.hNew(day), day, 0).start, 90);
+  const stacked = L.hLog(L.hNew(day), "creatine", "2026-12-09");
+  assert.equal(L.hStamina(stacked, day, 0).start, 100);
+  assert.equal(L.hStamina(withOura(stacked, noReady.oura), day, 0).start, 100);
+});
+
+test("Recovery blends Oura 50 / protein 35 / creatine 15, and falls back when the 7-day window has no scores", () => {
+  const day = "2026-12-10";
+  let st = L.hNew(day);
+  st = L.hLog(st, "protein", day);
+  st = L.hLog(st, "creatine", day);
+  const fallback = L.hRecoveryParts(st, day).pct;
+  assert.equal(fallback, 0.485);
+
+  const nights = [];
+  for (let k = 0; k < 7; k++) nights.push({ day: L.hAdd(day, -k), readiness: 80, sleep: 80, bedtimeStart: null, bedtimeEnd: null, steps: null });
+  const blended = withOura(st, { updated: "2026-12-10T07:00:00-07:00", days: nights });
+  const protein = 1 / 7, creatine = 1 / 7;
+  assert.ok(Math.abs(L.hRecoveryParts(blended, day).pct - (0.5 * 0.8 + 0.35 * protein + 0.15 * creatine)) < 1e-12);
+
+  const oneSided = withOura(L.hNew(day), { updated: "2026-12-10T07:00:00-07:00", days: [
+    { day, readiness: null, sleep: 90, bedtimeStart: null, bedtimeEnd: null, steps: null },
+    { day: "2026-12-09", readiness: 70, sleep: null, bedtimeStart: null, bedtimeEnd: null, steps: null }
+  ] });
+  assert.equal(L.hRecoveryParts(oneSided, day).pct, 0.5 * 0.8);
+
+  const emptyNights = withOura(st, { updated: "2026-12-10T07:00:00-07:00", days: [
+    { day, readiness: null, sleep: null, bedtimeStart: null, bedtimeEnd: null, steps: 5000 }
+  ] });
+  assert.equal(L.hRecoveryParts(emptyNights, day).pct, fallback);
+  assert.equal(L.hRecoveryParts(st, day).pct, fallback);
+  assert.equal(L.hStrengthParts(blended, day).pct, L.hStrengthParts(st, day).pct);
+});
+
+test("Focus auto-scores Oura wake and bed, including late, after-midnight, weekend, merge, and vacation pause", () => {
+  const mon = "2026-12-07", tue = "2026-12-08", fri = "2026-12-11", sat = "2026-12-12", sun = "2026-12-13";
+  const night = (day, start, end) => ({ day, readiness: 80, sleep: 80, bedtimeStart: start, bedtimeEnd: end, steps: 1000 });
+
+  const onTime = withOura(L.hNew(tue), { updated: "2026-12-08T07:00:00-07:00", days: [
+    night(tue, "2026-12-07T22:18:00-07:00", "2026-12-08T06:32:00-07:00")
+  ] });
+  assert.equal(L.hFocus(onTime, tue, "12:00").list.find((x) => x.id === "wake").state, "hit");
+  assert.equal(L.hFocus(onTime, tue, "12:00").list.find((x) => x.id === "wake").time, "06:32");
+  const monBed = L.hFocus(withOura(L.hNew(mon), onTime.oura), mon, "23:00").list.find((x) => x.id === "bed");
+  assert.equal(monBed.state, "hit");
+
+  const lateBed = withOura(L.hNew(mon), { updated: "2026-12-08T07:00:00-07:00", days: [
+    night(tue, "2026-12-07T22:31:00-07:00", "2026-12-08T06:40:00-07:00")
+  ] });
+  assert.equal(L.hFocus(lateBed, mon, "23:00").list.find((x) => x.id === "bed").state, "missed");
+
+  const afterMidnight = withOura(L.hNew(mon), { updated: "2026-12-08T07:00:00-07:00", days: [
+    night(tue, "2026-12-08T00:20:00-07:00", "2026-12-08T07:10:00-07:00")
+  ] });
+  assert.equal(L.hFocus(afterMidnight, mon, "23:00").list.find((x) => x.id === "bed").state, "missed");
+  assert.equal(L.hFocus(afterMidnight, tue, "12:00").list.find((x) => x.id === "wake").state, "missed");
+
+  const nap = withOura(L.hWake(L.hNew(mon), mon, "06:10"), { updated: "2026-12-07T16:00:00-07:00", days: [
+    night(mon, "2026-12-07T14:00:00-07:00", "2026-12-07T15:00:00-07:00")
+  ] });
+  assert.equal(L.hFocus(nap, mon, "12:00").list.find((x) => x.id === "wake").state, "hit");
+  assert.equal(L.hFocus(nap, mon, "12:00").list.find((x) => x.id === "wake").time, "06:10");
+
+  const weekend = withOura(L.hNew(sat), { updated: "2026-12-14T07:00:00-07:00", days: [
+    night(sat, "2026-12-11T23:10:00-07:00", "2026-12-12T08:00:00-07:00"),
+    night(sun, "2026-12-12T21:50:00-07:00", "2026-12-13T07:40:00-07:00"),
+    night("2026-12-14", "2026-12-13T22:10:00-07:00", "2026-12-14T06:30:00-07:00")
+  ] });
+  assert.equal(L.hFocus(weekend, sat, "12:00").list.find((x) => x.id === "wake").state, "off");
+  assert.equal(L.hFocus(weekend, sat, "23:00").list.find((x) => x.id === "bed").state, "off");
+  assert.equal(L.hFocus(withOura(L.hNew(fri), weekend.oura), fri, "23:00").list.find((x) => x.id === "bed").state, "off");
+  assert.equal(L.hFocus(withOura(L.hNew(sun), weekend.oura), sun, "12:00").list.find((x) => x.id === "wake").state, "off");
+  assert.equal(L.hFocus(withOura(L.hNew(sun), weekend.oura), sun, "23:00").list.find((x) => x.id === "bed").state, "hit");
+
+  const merged = L.hWake(withOura(L.hNew(mon), { updated: "2026-12-07T07:00:00-07:00", days: [
+    night(mon, "2026-12-06T22:00:00-07:00", "2026-12-07T06:20:00-07:00")
+  ] }), mon, "07:10");
+  assert.equal(L.hFocus(merged, mon, "12:00").list.find((x) => x.id === "wake").state, "hit");
+  assert.equal(L.hFocus(merged, mon, "12:00").by.wake.hit, 1);
+
+  const vacDay = "2026-12-14";
+  const paused = withVac(withOura(L.hNew(vacDay), { updated: "2026-12-14T08:00:00-07:00", days: [
+    night(vacDay, "2026-12-13T23:40:00-07:00", "2026-12-14T07:30:00-07:00")
+  ] }), { start: vacDay, end: vacDay });
+  assert.equal(L.hFocus(paused, vacDay, "12:00").list.find((x) => x.id === "wake").state, "off");
+  assert.equal(L.hFocus(paused, vacDay, "23:00").list.find((x) => x.id === "bed").state, "off");
+  const stillManual = withVac(L.hNew(vacDay), { start: vacDay, end: vacDay });
+  assert.equal(L.hFocus(stillManual, vacDay, "12:00").list.find((x) => x.id === "wake").state, "missed");
+});
+
+test("Health tab status line formats weight and steps, one side, or neither", async () => {
+  const day = "2026-12-26";
+  const both = withOura(L.hNew(day), ouraBody().oura);
+  both.oura.days = [];
+  for (let k = 0; k < 7; k++) both.oura.days.push({ day: L.hAdd(day, -k), readiness: null, sleep: null, bedtimeStart: null, bedtimeEnd: null, steps: 8400 });
+  assert.equal(L.hHealthLine(both, day), "184.8 lb (−0.6 / 7d) · 8.4k / 8k steps");
+
+  const weightOnly = withOura(L.hNew(day), { updated: "2026-12-26T07:05:00-07:00", days: [], weight: { latestLb: 184.8, delta7dLb: -0.6, asOf: day } });
+  assert.equal(L.hHealthLine(weightOnly, day), "184.8 lb (−0.6 / 7d)");
+
+  const stepsOnly = withOura(L.hNew(day), { updated: "2026-12-26T07:05:00-07:00", days: [
+    { day, readiness: null, sleep: null, bedtimeStart: null, bedtimeEnd: null, steps: 8400 },
+    { day: "2026-12-25", readiness: null, sleep: null, bedtimeStart: null, bedtimeEnd: null, steps: 0 }
+  ] });
+  assert.equal(L.hHealthLine(stepsOnly, day), "8.4k / 8k steps");
+
+  assert.equal(L.hHealthLine(L.hNew(day), day), "");
+  const scale = { ...L.hNew(day), scale: { latestLb: 186.2, delta7dLb: 0.4, asOf: day } };
+  assert.equal(L.hHealthLine(scale, day), "186.2 lb (+0.4 / 7d)");
+
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  assert.match(app, /hHealthLine/);
+  assert.equal(app.includes("HRV"), false);
+  assert.equal(app.includes("RHR"), false);
+  const stats = app.split("\n").find((l) => l.includes("STATS_UI="));
+  assert.match(stats, /Stamina/);
+  assert.match(stats, /Focus/);
+  assert.match(stats, /Strength/);
+  assert.match(stats, /Recovery/);
+  assert.equal(stats.includes("Sleep"), false);
+});
+
+test("owner GET /api/health can fall back to stored weigh-ins when oura.weight is absent", async () => {
+  await putJSON("health.json", L.hNew(today));
+  await putJSON("weight.json", { entries: [
+    { day: L.hAdd(today, -7), time: "07:00", weight_lb: 185.4, body_fat_pct: null, source: "ios-shortcut" },
+    { day: today, time: "07:10", weight_lb: 184.8, body_fat_pct: null, source: "ios-shortcut" }
+  ] });
+  const owner = await call({ method: "GET", headers: { cookie: cookie() }, url: `/?day=${today}` });
+  assert.equal(owner.statusCode, 200);
+  assert.equal(owner.json.scale.latestLb, 184.8);
+  assert.equal(owner.json.scale.delta7dLb, -0.6);
+  assert.equal(L.hHealthLine(L.hRollover(owner.json, today), today), "184.8 lb (−0.6 / 7d)");
+});
+
 test("gym and Morning Stack cards can say paused, and walks stay unsupported", async () => {
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
   const line = (s) => app.split("\n").find((l) => l.includes(s));

@@ -431,7 +431,7 @@ function healthBlock(){const t=day0(),s=hRollover(HS,t),n=hNums(s,t),td=ty=>HS.l
   +gcard("#C86BFF",Math.min(1,n.strength/(n.strengthNeed||3)),GI("dumbbell"),"STRENGTH",sp?P:n.strength>=n.strengthNeed?"Done for the week":n.strength+" of "+n.strengthNeed+" this week",{tap:1,on:!sp&&n.strength>=n.strengthNeed,attr:'data-s="strength"',extra:und("strength")})
   +gcard("#4FD8F0",n.cardioNeed?Math.min(1,n.cardio/n.cardioNeed):0,GI("heart"),"CARDIO",cp?P:n.cardio>=n.cardioNeed?"Done for the week":"0 of "+n.cardioNeed+" this week",{tap:1,on:!cp&&n.cardio>=n.cardioNeed,attr:'data-s="cardio"',extra:und("cardio")})
   +gcard("#8FE8D2",stk?1:0,SV.creatine,"MORNING STACK",stk?"Logged today":vac?P:"5 g creatine",{tap:1,on:stk,attr:'data-st="1"'})
-  +`</div>`}
+  +`</div>`+(hHealthLine(s,t)?`<div class="hline">${hHealthLine(s,t).split(" · ").map(p=>`<span>${esc(p)}</span>`).join(" · ")}</div>`:"")}
 /* ---- mission card (anchored to the mission's pin) ---- */
 let cardMk=null,cardEl=null,cardWired=false;
 function tyIcon(type,round){const T=TYPES[type]||TYPES.Other,g=(GLYPH[T.icon]||GLYPH.dot).replace(/\$\{C\}/g,round?T.color:"#1b1722");

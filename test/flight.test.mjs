@@ -200,7 +200,7 @@ test("the world outline is a small static asset and the service worker precaches
   assert.match(text, /public domain/i);
 
   const sw = await readFile(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(sw, /lh-shell-2/);
+  assert.match(sw, /lh-shell-3/);
   assert.match(sw, /\/world\.svg/);
   assert.match(sw, /skipWaiting/);
   assert.match(sw, /caches\.delete/);
