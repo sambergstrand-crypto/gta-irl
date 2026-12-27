@@ -721,7 +721,8 @@ setInterval(()=>{
   if(bigMap&&themePreference()==="auto")applyMapTheme();
   loadMissions();
 },3600000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(bigMap&&themePreference()==="auto")applyMapTheme();if(Date.now()-lastLoad>600000)loadMissions()});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(bigMap&&themePreference()==="auto")applyMapTheme();if(API)loadHealth();if(Date.now()-lastLoad>600000)loadMissions()});
+addEventListener("pageshow",e=>{if(e.persisted&&API)loadHealth()});
 /* live location. A denied or missing fix keeps the last saved spot, or the Work pin if this phone has never had one. No city is invented. */
 function worldOn(){
   if(planeManual==="on")return true;

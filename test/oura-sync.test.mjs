@@ -27,8 +27,11 @@ const {
   deriveHudDays,
   isOvernightSleep,
   isoBoise,
-  pyRound
+  pyRound,
+  applyGymRecoveryNote,
+  lowReadiness
 } = await import("../api/_lib/oura.mjs");
+const { default: missions } = await import("../api/missions.mjs");
 
 const SECRET = process.env.BOT_SECRET;
 const TZ = "America/Boise";
@@ -229,6 +232,8 @@ test("bot can seed tokens once, read status without secrets, and fetch a short-l
   const status = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" } });
   assert.equal(status.statusCode, 200);
   assert.equal(status.json.configured, true);
+  assert.equal(status.json.clientId, true);
+  assert.equal(status.json.clientSecret, true);
   assert.equal(typeof status.json.expires_at, "number");
   assert.equal("refresh_token" in status.json, false);
   assert.equal("access_token" in status.json, false);
@@ -412,6 +417,163 @@ test("sleep endpoint prefers long_sleep over a longer nap when deriving bedtimes
   } finally {
     mock.restore();
   }
+});
+
+test("preview deployments skip token operations and direct sync", async () => {
+  await resetStore();
+  await putJSON("health.json", { ...L.hNew(today), oura: snapshot() });
+  process.env.VERCEL = "1";
+  process.env.VERCEL_ENV = "preview";
+  const mock = installFetch(async (href) => { throw new Error("preview must not call Oura: " + href); });
+  try {
+    const seeded = await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+    assert.equal(seeded.statusCode, 403);
+    const ownerGet = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(ownerGet.statusCode, 200);
+    assert.equal(ownerGet.json.oura.days[0].steps, 8420);
+    assert.equal(mock.calls.length, 0);
+  } finally {
+    mock.restore();
+    delete process.env.VERCEL;
+    delete process.env.VERCEL_ENV;
+  }
+});
+
+test("bot can replace a stored token set and trigger a sync now", async () => {
+  await resetStore();
+  await putJSON("health.json", { ...L.hNew(today), oura: snapshot({ days: [{ ...snapshot().days[0], day: today, steps: 10 }] }) });
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  const replaced = await call({
+    method: "POST",
+    headers: auth(),
+    url: "/api/health?route=oura&replace=1",
+    query: { route: "oura", replace: "1" },
+    body: seedTokens({ access_token: "access-replaced", refresh_token: "refresh-replaced" })
+  });
+  assert.equal(replaced.statusCode, 200);
+  assert.equal(replaced.json.replaced, true);
+  const access = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura-access", query: { route: "oura-access" } });
+  assert.equal(access.json.access_token, "access-replaced");
+
+  const mock = installFetch(ouraApiHandler({ day: today, steps: 7777 }));
+  try {
+    const sync = await call({ method: "POST", headers: auth(), url: "/api/health?route=oura-sync", query: { route: "oura-sync" } });
+    assert.equal(sync.statusCode, 200);
+    assert.equal(sync.json.ok, true);
+    assert.equal((await getJSON("health.json")).oura.days.find((d) => d.day === today).steps, 7777);
+    const session = await call({ method: "POST", headers: owner(), url: "/api/health?route=oura-sync", query: { route: "oura-sync" } });
+    assert.equal(session.statusCode, 401);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("an empty Oura day list does not wipe the stored snapshot, and a failed sync retries sooner than 12 minutes", async () => {
+  await resetStore();
+  await putJSON("health.json", { ...L.hNew(today), oura: snapshot() });
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  process.env.OURA_FAIL_CACHE_MS = "30";
+  const empty = installFetch(async (href) => {
+    if (href.includes("/daily_sleep") || href.includes("/daily_readiness") || href.includes("/daily_activity") || href.includes("/sleep")) {
+      return jsonResponse(200, { data: [] });
+    }
+    throw new Error(href);
+  });
+  try {
+    const got = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(got.json.oura.days[0].steps, 8420);
+    assert.equal((await getJSON("oura-sync.json")).ok, false);
+  } finally {
+    empty.restore();
+  }
+  await new Promise((r) => setTimeout(r, 40));
+  const mock = installFetch(ouraApiHandler({ day: today, steps: 6400 }));
+  try {
+    const again = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(again.json.oura.days.find((d) => d.day === today).steps, 6400);
+  } finally {
+    mock.restore();
+    delete process.env.OURA_FAIL_CACHE_MS;
+  }
+});
+
+test("a 401 refreshes only when the failed access token is still the stored one", async () => {
+  await resetStore();
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  let refreshCalls = 0, apiCalls = 0;
+  const mock = installFetch(async (href, opts) => {
+    if (href.startsWith(TOKEN_URL)) {
+      refreshCalls += 1;
+      return jsonResponse(200, { token_type: "bearer", access_token: "access-after-401", refresh_token: "refresh-after-401", expires_in: 3600 });
+    }
+    apiCalls += 1;
+    const authz = opts.headers?.Authorization || opts.headers?.authorization || "";
+    if (authz.includes("access-old") && apiCalls <= 4) return jsonResponse(401, { error: "expired" });
+    if (href.includes("/daily_sleep")) return jsonResponse(200, { data: [{ day: today, score: 81 }] });
+    if (href.includes("/daily_readiness")) return jsonResponse(200, { data: [{ day: today, score: 84 }] });
+    if (href.includes("/daily_activity")) return jsonResponse(200, { data: [{ day: today, steps: 5000 }] });
+    if (href.includes("/sleep")) return jsonResponse(200, { data: [{ day: today, type: "long_sleep", bedtime_start: `${L.hAdd(today, -1)}T22:18:00-07:00`, bedtime_end: `${today}T06:32:00-07:00`, total_sleep_duration: 28800 }] });
+    throw new Error(href);
+  });
+  try {
+    const sync = await call({ method: "POST", headers: auth(), url: "/api/health?route=oura-sync", query: { route: "oura-sync" } });
+    assert.equal(sync.statusCode, 200);
+    assert.equal(refreshCalls, 1);
+    assert.equal((await getJSON("health.json")).oura.days.find((d) => d.day === today).steps, 5000);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("low readiness adds a recovery note to today's open Gym workout mission only", async () => {
+  const mon = "2026-12-28";
+  const days = [];
+  for (let k = 0; k < 14; k++) days.push({ day: L.hAdd(mon, -k), readiness: k === 0 ? 62 : 84, sleep: 80, bedtimeStart: null, bedtimeEnd: null, steps: 8000 });
+  assert.equal(lowReadiness({ days }, mon), 62);
+  const list = {
+    updated: "2026-12-28T13:00:00.000Z",
+    missions: [
+      { title: "Workout A", cat: "health", pin: "Gym", note: "Lower body.", done: false },
+      { title: "Zone 2", cat: "health", pin: "Gym", note: "Easy cardio.", done: false },
+      { title: "Workout B", cat: "health", pin: "Gym", note: "Done already.", done: true }
+    ]
+  };
+  const noted = applyGymRecoveryNote(list, { oura: { days } }, mon);
+  assert.match(noted.missions[0].note, /Oura readiness is low today \(62\)/);
+  assert.match(noted.missions[0].note, /Drop lifting load 10–15%/);
+  assert.equal(noted.missions[1].note, "Easy cardio.");
+  assert.equal(noted.missions[2].note, "Done already.");
+  assert.equal(applyGymRecoveryNote({ ...list, updated: "2026-12-27T13:00:00.000Z" }, { oura: { days } }, mon).missions[0].note, "Lower body.");
+  assert.equal(applyGymRecoveryNote(list, { oura: { days } }, "2026-12-29").missions[0].note, "Lower body.");
+
+  const fourteen = [];
+  for (let k = 0; k < 14; k++) fourteen.push({ day: L.hAdd(mon, -k), readiness: k === 0 ? 74 : 86, sleep: 80, bedtimeStart: null, bedtimeEnd: null, steps: 1 });
+  assert.equal(lowReadiness({ days: fourteen }, mon), 74);
+  const few = fourteen.slice(0, 5);
+  assert.equal(lowReadiness({ days: few }, mon), null);
+
+  await putJSON("health.json", { ...L.hNew(today), oura: { updated: isoBoise(new Date().toISOString()), days: [{ day: today, readiness: 60, sleep: 80, bedtimeStart: null, bedtimeEnd: null, steps: 1 }] } });
+  await putJSON("missions.json", {
+    updated: new Date().toISOString(),
+    overdueTasks: 0,
+    missions: [{ title: "Workout", cat: "health", pin: "Gym", note: "Push day.", done: false, hl: "", due: "", overdue: false }]
+  });
+  const stored = await getJSON("missions.json");
+  const gotRes = { statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(s) { this.json = JSON.parse(s); } };
+  await missions({ method: "GET", headers: { cookie: cookie() }, url: "/api/missions" }, gotRes);
+  const got = gotRes;
+  const dow = (new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7;
+  if ([0, 2, 4].includes(dow)) assert.match(got.json.missions[0].note, /Oura readiness is low today \(60\)/);
+  else assert.equal(got.json.missions[0].note, "Push day.");
+  assert.equal((await getJSON("missions.json")).missions[0].note, stored.missions[0].note);
+});
+
+test("PWA resume refetches /api/health and the service worker cache is bumped", async () => {
+  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
+  const sw = await readFile(new URL("../sw.js", import.meta.url), "utf8");
+  assert.match(app, /visibilitychange[\s\S]*loadHealth\(\)/);
+  assert.match(app, /pageshow[\s\S]*loadHealth\(\)/);
+  assert.match(sw, /lh-shell-14/);
 });
 
 test.after(async () => { await rm(dir, { recursive: true, force: true }); });

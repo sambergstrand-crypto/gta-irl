@@ -39,7 +39,10 @@ export async function getJSONMeta(name) {
   const r = await get(name, { access: "private", useCache: false });
   if (!r || r.statusCode !== 200) return { value: null, etag: null };
   const text = await new Response(r.stream).text();
-  return { value: JSON.parse(text), etag: r.blob?.etag || null };
+  const etag = typeof r.blob?.etag === "string" ? r.blob.etag.trim() : "";
+  // Installed @vercel/blob 2.9.0 fills blob.etag from the response ETag header.
+  // An existing blob with a blank etag cannot be locked, so callers must fail closed.
+  return { value: JSON.parse(text), etag: etag || null, missingEtag: !etag };
 }
 
 async function withLocalLock(name, fn) {
@@ -73,7 +76,8 @@ export async function putJSONCas(name, obj, etag) {
   }
   try {
     const opts = { access: "private", addRandomSuffix: false, contentType: "application/json" };
-    if (etag) opts.ifMatch = etag;
+    // 2.9.0: ifMatch implies allowOverwrite unless allowOverwrite is explicitly false.
+    if (etag) { opts.ifMatch = etag; opts.allowOverwrite = true; }
     else opts.allowOverwrite = false;
     const r = await put(name, body, opts);
     return { ok: true, etag: r.etag };

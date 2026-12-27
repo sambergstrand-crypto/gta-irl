@@ -12,16 +12,32 @@ const USER_AGENT = "LifeHUD/1.0";
 const TOKEN_BLOB = "oura-tokens.json";
 const SYNC_BLOB = "oura-sync.json";
 const REFRESH_SKEW_SEC = 300;
-const LOCK_MS = 20000;
+const LOCK_MS = 45000;
+const LOCK_WAIT_MS = 30000;
+const ISO_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const WORKOUT_TITLE = /^(Workout(?: [ABC])?)$/i;
+const RECOVERY_NOTE = (n) => `Oura readiness is low today (${n}). Drop lifting load 10–15% or swap to an easy Zone 2 walk.`;
 
 const cacheMs = () => {
   const n = Number(process.env.OURA_CACHE_MS);
   return Number.isFinite(n) && n >= 0 ? n : 12 * 60 * 1000;
 };
+const failCacheMs = () => {
+  const n = Number(process.env.OURA_FAIL_CACHE_MS);
+  return Number.isFinite(n) && n >= 0 ? n : 90 * 1000;
+};
 const timeoutMs = () => {
   const n = Number(process.env.OURA_SYNC_TIMEOUT_MS);
   return Number.isFinite(n) && n > 0 ? n : 4000;
 };
+const refreshTimeoutMs = () => {
+  const n = Number(process.env.OURA_REFRESH_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 20000;
+};
+
+export function ouraLive() {
+  return !process.env.VERCEL || process.env.VERCEL_ENV === "production";
+}
 
 export function pyRound(n) {
   if (typeof n !== "number" || !Number.isFinite(n)) return null;
@@ -89,6 +105,38 @@ export function deriveHudDays(daysMap, today) {
   return daysOut.slice(-14);
 }
 
+const scoreOk = (v) => v == null || (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100);
+const isoOk = (v) => v == null || (typeof v === "string" && ISO_TZ.test(v) && Number.isFinite(Date.parse(v)));
+export function cleanOura(v) {
+  if (v == null) return { value: null };
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "bad oura" };
+  if (typeof v.updated !== "string" || !ISO_TZ.test(v.updated) || !Number.isFinite(Date.parse(v.updated))) return { error: "bad oura" };
+  if (!Array.isArray(v.days) || v.days.length > 14) return { error: "bad oura" };
+  const days = [];
+  for (const e of v.days) {
+    if (!e || typeof e !== "object" || Array.isArray(e) || !L.hValidDay(e.day)) return { error: "bad oura" };
+    if (!scoreOk(e.readiness) || !scoreOk(e.sleep) || !isoOk(e.bedtimeStart) || !isoOk(e.bedtimeEnd)) return { error: "bad oura" };
+    if (!(e.steps == null || (Number.isInteger(e.steps) && e.steps >= 0))) return { error: "bad oura" };
+    days.push({
+      day: e.day,
+      readiness: e.readiness == null ? null : e.readiness,
+      sleep: e.sleep == null ? null : e.sleep,
+      bedtimeStart: e.bedtimeStart == null ? null : e.bedtimeStart,
+      bedtimeEnd: e.bedtimeEnd == null ? null : e.bedtimeEnd,
+      steps: e.steps == null ? null : e.steps
+    });
+  }
+  const out = { updated: v.updated, days };
+  if (v.weight != null) {
+    const w = v.weight;
+    if (!w || typeof w !== "object" || Array.isArray(w) || typeof w.latestLb !== "number" || !Number.isFinite(w.latestLb)) return { error: "bad oura" };
+    if (!(w.delta7dLb == null || (typeof w.delta7dLb === "number" && Number.isFinite(w.delta7dLb)))) return { error: "bad oura" };
+    if (!L.hValidDay(w.asOf)) return { error: "bad oura" };
+    out.weight = { latestLb: w.latestLb, delta7dLb: w.delta7dLb == null ? null : w.delta7dLb, asOf: w.asOf };
+  }
+  return { value: out };
+}
+
 function keyBytes() {
   const raw = process.env.OURA_TOKEN_KEY || process.env.BOT_SECRET || "";
   return crypto.createHash("sha256").update(String(raw)).digest();
@@ -114,6 +162,10 @@ function decryptTokens(blob) {
 function configuredBlob(blob) {
   return !!(blob && typeof blob === "object" && blob.data && blob.iv && blob.tag);
 }
+function tokenFresh(tokens) {
+  const now = Math.floor(Date.now() / 1000);
+  return now < Number(tokens.expires_at || 0) - REFRESH_SKEW_SEC;
+}
 
 export async function ouraConfigured() {
   const raw = await getJSON(TOKEN_BLOB);
@@ -126,17 +178,18 @@ function cleanSeed(j) {
   if (typeof j.refresh_token !== "string" || !j.refresh_token) return { error: "bad tokens" };
   const obtained = Number(j.obtained_at), expires = Number(j.expires_at);
   if (!Number.isFinite(obtained) || !Number.isFinite(expires)) return { error: "bad tokens" };
-  const tokens = {
-    token_type: typeof j.token_type === "string" ? j.token_type : "bearer",
-    access_token: j.access_token,
-    refresh_token: j.refresh_token,
-    scope: typeof j.scope === "string" ? j.scope : "",
-    claims: j.claims && typeof j.claims === "object" ? j.claims : {},
-    expires_in: Number.isFinite(Number(j.expires_in)) ? Number(j.expires_in) : Math.max(0, expires - obtained),
-    obtained_at: obtained,
-    expires_at: expires
+  return {
+    value: {
+      token_type: typeof j.token_type === "string" ? j.token_type : "bearer",
+      access_token: j.access_token,
+      refresh_token: j.refresh_token,
+      scope: typeof j.scope === "string" ? j.scope : "",
+      claims: j.claims && typeof j.claims === "object" ? j.claims : {},
+      expires_in: Number.isFinite(Number(j.expires_in)) ? Number(j.expires_in) : Math.max(0, expires - obtained),
+      obtained_at: obtained,
+      expires_at: expires
+    }
   };
-  return { value: tokens };
 }
 
 let chain = Promise.resolve();
@@ -147,24 +200,32 @@ function serialize(fn) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function readTokenMeta() {
+  const cur = await getJSONMeta(TOKEN_BLOB);
+  if (cur.value && cur.missingEtag) throw new Error("missing etag");
+  if (configuredBlob(cur.value) && !cur.etag) throw new Error("missing etag");
+  return cur;
+}
+
 async function withTokenLock(fn) {
   return serialize(async () => {
     const owner = crypto.randomBytes(8).toString("hex");
-    for (let i = 0; i < 50; i++) {
-      const cur = await getJSONMeta(TOKEN_BLOB);
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    while (Date.now() < deadline) {
+      const cur = await readTokenMeta();
       if (!configuredBlob(cur.value)) return fn(null, cur);
       const now = Date.now();
       if (cur.value.lock && cur.value.lock.until > now && cur.value.lock.id !== owner) {
-        await sleep(20);
+        await sleep(200);
         continue;
       }
       const locked = { ...cur.value, lock: { id: owner, until: now + LOCK_MS } };
       const wrote = await putJSONCas(TOKEN_BLOB, locked, cur.etag);
-      if (!wrote.ok) { await sleep(15); continue; }
+      if (!wrote.ok) { await sleep(150); continue; }
       try {
         return await fn(locked, { value: locked, etag: wrote.etag });
       } finally {
-        const latest = await getJSONMeta(TOKEN_BLOB);
+        const latest = await readTokenMeta();
         if (latest.value?.lock?.id === owner) {
           await putJSONCas(TOKEN_BLOB, { ...latest.value, lock: null }, latest.etag);
         }
@@ -177,10 +238,11 @@ async function withTokenLock(fn) {
 async function persistTokens(tokens, lock) {
   const packed = { ...encryptTokens(tokens), lock: lock || null };
   for (let i = 0; i < 8; i++) {
-    const cur = await getJSONMeta(TOKEN_BLOB);
+    const cur = await readTokenMeta();
+    if (!cur.etag) throw new Error("missing etag");
     const wrote = await putJSONCas(TOKEN_BLOB, packed, cur.etag);
     if (wrote.ok) return wrote;
-    await sleep(15);
+    await sleep(50);
   }
   throw new Error("persist failed");
 }
@@ -194,34 +256,50 @@ async function refreshTokens(tokens) {
     client_id: cid,
     client_secret: csec
   });
-  const resp = await fetch(TOKEN_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": USER_AGENT },
-    body
-  });
-  if (!resp.ok) throw new Error("refresh failed");
-  const next = await resp.json();
-  if (!next || typeof next.access_token !== "string" || typeof next.refresh_token !== "string") throw new Error("refresh failed");
-  const now = Math.floor(Date.now() / 1000);
-  const saved = {
-    token_type: next.token_type || "bearer",
-    access_token: next.access_token,
-    refresh_token: next.refresh_token,
-    scope: next.scope || tokens.scope || "",
-    claims: next.claims && typeof next.claims === "object" ? next.claims : (tokens.claims || {}),
-    expires_in: Number(next.expires_in) || 86400,
-    obtained_at: now,
-    expires_at: now + (Number(next.expires_in) || 86400)
-  };
-  return saved;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), refreshTimeoutMs());
+  try {
+    const resp = await fetch(TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": USER_AGENT },
+      body,
+      signal: ac.signal
+    });
+    if (!resp.ok) throw new Error("refresh failed");
+    const next = await resp.json();
+    if (!next || typeof next.access_token !== "string" || typeof next.refresh_token !== "string") throw new Error("refresh failed");
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      token_type: next.token_type || "bearer",
+      access_token: next.access_token,
+      refresh_token: next.refresh_token,
+      scope: next.scope || tokens.scope || "",
+      claims: next.claims && typeof next.claims === "object" ? next.claims : (tokens.claims || {}),
+      expires_in: Number(next.expires_in) || 86400,
+      obtained_at: now,
+      expires_at: now + (Number(next.expires_in) || 86400)
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-export async function getValidTokens(forceRefresh = false) {
+async function readStoredTokens() {
+  const cur = await readTokenMeta();
+  return decryptTokens(cur.value);
+}
+
+export async function getValidTokens(forceRefresh = false, failedAccess = null) {
+  if (!ouraLive()) throw new Error("production only");
+  const current = await readStoredTokens();
+  if (!current) throw new Error("not configured");
+  if (!forceRefresh && tokenFresh(current)) return current;
+  if (forceRefresh && failedAccess && current.access_token !== failedAccess && tokenFresh(current)) return current;
   return withTokenLock(async (locked) => {
     const tokens = decryptTokens(locked);
     if (!tokens) throw new Error("not configured");
-    const now = Math.floor(Date.now() / 1000);
-    if (!forceRefresh && now < Number(tokens.expires_at || 0) - REFRESH_SKEW_SEC) return tokens;
+    if (!forceRefresh && tokenFresh(tokens)) return tokens;
+    if (forceRefresh && failedAccess && tokens.access_token !== failedAccess && tokenFresh(tokens)) return tokens;
     const fresh = await refreshTokens(tokens);
     await persistTokens(fresh, locked.lock || null);
     return fresh;
@@ -243,23 +321,11 @@ async function apiGet(endpoint, accessToken, params, signal) {
   }
   return resp.json();
 }
-async function apiGetWithRetry(endpoint, params, signal) {
-  let tokens = await getValidTokens(false);
-  try {
-    return await apiGet(endpoint, tokens.access_token, params, signal);
-  } catch (e) {
-    if (e.status === 401) {
-      tokens = await getValidTokens(true);
-      return apiGet(endpoint, tokens.access_token, params, signal);
-    }
-    throw e;
-  }
-}
-async function fetchPaginated(endpoint, params, signal) {
+async function fetchPaginated(endpoint, accessToken, params, signal) {
   const items = [];
   const p = { ...params };
   for (let i = 0; i < 10; i++) {
-    const resp = await apiGetWithRetry(endpoint, p, signal);
+    const resp = await apiGet(endpoint, accessToken, p, signal);
     const data = resp?.data;
     if (!Array.isArray(data)) return [];
     items.push(...data);
@@ -306,53 +372,78 @@ async function writeSyncStatus(ok, error) {
 }
 
 async function writeHudSnapshot(days, today) {
+  const derived = deriveHudDays(days, today);
+  if (!derived.length) return { skipped: true, reason: "empty" };
   const raw = await getJSON("health.json");
   const st = raw && typeof raw.level === "number" && Array.isArray(raw.log) ? raw : L.hNew(today);
   const prev = st.oura && typeof st.oura === "object" ? st.oura : null;
-  const oura = {
-    updated: isoBoise(new Date().toISOString()),
-    days: deriveHudDays(days, today)
-  };
-  if (prev?.weight) oura.weight = prev.weight;
-  await putJSON("health.json", { ...st, oura });
+  const draft = { updated: isoBoise(new Date().toISOString()), days: derived };
+  if (prev?.weight) draft.weight = prev.weight;
+  const cleaned = cleanOura(draft);
+  if (cleaned.error || !cleaned.value) throw new Error("bad snapshot");
+  await putJSON("health.json", { ...st, oura: cleaned.value });
+  return { ok: true };
 }
 
-export async function syncOuraIfDue() {
+async function fetchFour(accessToken, params, signal) {
+  const [daily_sleep, sleep, daily_readiness, daily_activity] = await Promise.all([
+    fetchPaginated("daily_sleep", accessToken, params, signal),
+    fetchPaginated("sleep", accessToken, params, signal),
+    fetchPaginated("daily_readiness", accessToken, params, signal),
+    fetchPaginated("daily_activity", accessToken, params, signal)
+  ]);
+  return { daily_sleep, sleep, daily_readiness, daily_activity };
+}
+
+export async function syncOuraIfDue(force = false) {
+  if (!ouraLive()) return { skipped: true };
   if (!(await ouraConfigured())) return { skipped: true };
   const cache = await getJSON(SYNC_BLOB);
-  if (cache && typeof cache.fetchedAt === "number" && Date.now() - cache.fetchedAt < cacheMs()) return { cached: true };
+  if (!force && cache && typeof cache.fetchedAt === "number") {
+    const wait = cache.ok === false ? failCacheMs() : cacheMs();
+    if (Date.now() - cache.fetchedAt < wait) return { cached: true };
+  }
   const today = L.hZone(Date.now(), TZ).day;
-  const start = L.hAdd(today, -13);
-  const end = L.hAdd(today, 1);
-  const params = { start_date: start, end_date: end };
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs());
+  const params = { start_date: L.hAdd(today, -13), end_date: L.hAdd(today, 1) };
   try {
-    const results = {
-      daily_sleep: await fetchPaginated("daily_sleep", params, ac.signal),
-      sleep: await fetchPaginated("sleep", params, ac.signal),
-      daily_readiness: await fetchPaginated("daily_readiness", params, ac.signal),
-      daily_activity: await fetchPaginated("daily_activity", params, ac.signal)
-    };
-    await writeHudSnapshot(collectDays(results), today);
+    let tokens = await getValidTokens(false);
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs());
+    let results;
+    try {
+      const run = async () => {
+        try {
+          return await fetchFour(tokens.access_token, params, ac.signal);
+        } catch (e) {
+          if (e.status !== 401) throw e;
+          tokens = await getValidTokens(true, tokens.access_token);
+          return fetchFour(tokens.access_token, params, ac.signal);
+        }
+      };
+      results = await Promise.race([
+        run(),
+        new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("timeout"), { name: "AbortError" })), timeoutMs()))
+      ]);
+    } finally {
+      clearTimeout(timer);
+      ac.abort();
+    }
+    const wrote = await writeHudSnapshot(collectDays(results), today);
+    if (wrote.skipped) {
+      await writeSyncStatus(false, "empty");
+      return { ok: false, error: "empty" };
+    }
     await writeSyncStatus(true, null);
     return { ok: true };
   } catch (e) {
     const error = e?.name === "AbortError" ? "timeout" : "sync failed";
     try { await writeSyncStatus(false, error); } catch {}
     return { ok: false, error };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
 export async function maybeSyncOura() {
-  try {
-    await Promise.race([
-      syncOuraIfDue(),
-      new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: "timeout" }), timeoutMs() + 50))
-    ]);
-  } catch {}
+  try { await syncOuraIfDue(false); } catch {}
 }
 
 export function mergeBotOura(stored, incoming) {
@@ -368,12 +459,50 @@ export function mergeBotOura(stored, incoming) {
   return next;
 }
 
+export function lowReadiness(oura, today) {
+  const days = Array.isArray(oura?.days) ? oura.days : [];
+  const row = days.find((d) => d && d.day === today);
+  const score = row && typeof row.readiness === "number" && Number.isFinite(row.readiness) ? row.readiness : null;
+  if (score == null) return null;
+  if (score < 70) return score;
+  const from = L.hAdd(today, -13);
+  const window = days.filter((d) => d && d.day >= from && d.day <= today && typeof d.readiness === "number" && Number.isFinite(d.readiness));
+  if (window.length < 14) return null;
+  const avg = window.reduce((s, d) => s + d.readiness, 0) / window.length;
+  return score <= avg - 10 ? score : null;
+}
+
+export function applyGymRecoveryNote(list, health, today) {
+  if (!list || !Array.isArray(list.missions)) return list;
+  const updatedDay = typeof list.updated === "string" ? L.hZone(Date.parse(list.updated), TZ).day : "";
+  if (updatedDay !== today) return list;
+  const dow = (new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7;
+  if (![0, 2, 4].includes(dow)) return list;
+  const score = lowReadiness(health?.oura, today);
+  if (score == null) return list;
+  const note = RECOVERY_NOTE(Math.round(score));
+  let changed = false;
+  const missions = list.missions.map((m) => {
+    if (!m || m.done) return m;
+    if (m.cat !== "health" || m.pin !== "Gym" || !WORKOUT_TITLE.test(String(m.title || "").trim())) return m;
+    if (typeof m.note === "string" && m.note.includes(note)) return m;
+    changed = true;
+    const next = m.note ? `${m.note} ${note}` : note;
+    return { ...m, note: next.slice(0, 300) };
+  });
+  return changed ? { ...list, missions } : list;
+}
+
 export function isOuraRequest(req) {
-  const route = req?.query?.route || (() => { try { return new URL(req?.url || "/", "http://x").searchParams.get("route"); } catch { return null; } })();
-  return route === "oura" || route === "oura-access";
+  const route = routeOf(req);
+  return route === "oura" || route === "oura-access" || route === "oura-sync";
 }
 function routeOf(req) {
-  return req?.query?.route || new URL(req?.url || "/", "http://x").searchParams.get("route");
+  return req?.query?.route || (() => { try { return new URL(req?.url || "/", "http://x").searchParams.get("route"); } catch { return null; } })();
+}
+function replaceFlag(req) {
+  const q = req?.query?.replace ?? (() => { try { return new URL(req?.url || "/", "http://x").searchParams.get("replace"); } catch { return null; } })();
+  return q === "1" || q === "true";
 }
 
 export default async function ouraRoute(req, res) {
@@ -382,6 +511,7 @@ export default async function ouraRoute(req, res) {
   } else {
     return send(res, 401, { error: "unauthorized" });
   }
+  if (!ouraLive()) return send(res, 403, { error: "production only" });
   const route = routeOf(req);
   if (route === "oura-access") {
     if (req.method !== "GET") return send(res, 405, { error: "method" });
@@ -393,12 +523,25 @@ export default async function ouraRoute(req, res) {
       return send(res, 502, { error: "refresh failed" });
     }
   }
+  if (route === "oura-sync") {
+    if (req.method !== "POST") return send(res, 405, { error: "method" });
+    if (!(await ouraConfigured())) return send(res, 409, { error: "not configured" });
+    const result = await syncOuraIfDue(true);
+    const last = await getJSON(SYNC_BLOB);
+    return send(res, result.ok ? 200 : 502, { ok: result.ok === true, lastSync: last && typeof last === "object" ? { at: last.at || null, ok: last.ok === true, error: last.error || null } : null });
+  }
   if (req.method === "GET") {
     const configured = await ouraConfigured();
     const tokens = configured ? decryptTokens(await getJSON(TOKEN_BLOB)) : null;
     const last = await getJSON(SYNC_BLOB);
     const lastSync = last && typeof last === "object" ? { at: last.at || null, ok: last.ok === true, error: last.error || null } : null;
-    return send(res, 200, { configured, expires_at: tokens ? tokens.expires_at : null, lastSync });
+    return send(res, 200, {
+      configured,
+      expires_at: tokens ? tokens.expires_at : null,
+      lastSync,
+      clientId: !!process.env.OURA_CLIENT_ID,
+      clientSecret: !!process.env.OURA_CLIENT_SECRET
+    });
   }
   if (req.method !== "POST") return send(res, 405, { error: "method" });
   const b = await readBody(req, 4 * 1024);
@@ -406,15 +549,24 @@ export default async function ouraRoute(req, res) {
   if (b.bad) return send(res, 400, { error: "bad json" });
   const c = cleanSeed(b.json);
   if (c.error) return send(res, 400, { error: c.error });
-  if (await ouraConfigured()) return send(res, 409, { error: "already configured" });
+  const replace = replaceFlag(req);
   const packed = encryptTokens(c.value);
-  const cur = await getJSONMeta(TOKEN_BLOB);
-  const wrote = configuredBlob(cur.value)
-    ? { ok: false }
-    : await putJSONCas(TOKEN_BLOB, packed, cur.etag);
-  if (!wrote.ok) {
+  if (!replace) {
     if (await ouraConfigured()) return send(res, 409, { error: "already configured" });
-    await putJSON(TOKEN_BLOB, packed);
+    const cur = await readTokenMeta();
+    if (configuredBlob(cur.value)) return send(res, 409, { error: "already configured" });
+    const wrote = await putJSONCas(TOKEN_BLOB, packed, cur.etag);
+    if (!wrote.ok) return send(res, 409, { error: "already configured" });
+    return send(res, 200, { ok: true, configured: true, expires_at: c.value.expires_at });
   }
-  return send(res, 200, { ok: true, configured: true, expires_at: c.value.expires_at });
+  const cur = await readTokenMeta();
+  if (configuredBlob(cur.value)) {
+    if (!cur.etag) return send(res, 500, { error: "missing etag" });
+    const wrote = await putJSONCas(TOKEN_BLOB, packed, cur.etag);
+    if (!wrote.ok) return send(res, 409, { error: "token changed" });
+  } else {
+    const wrote = await putJSONCas(TOKEN_BLOB, packed, cur.etag);
+    if (!wrote.ok) return send(res, 409, { error: "token changed" });
+  }
+  return send(res, 200, { ok: true, configured: true, replaced: true, expires_at: c.value.expires_at });
 }

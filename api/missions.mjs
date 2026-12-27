@@ -1,5 +1,6 @@
 import { bearerOk, hasSession, cleanPayload, mergeDone, pendingDone, readBody, send } from "./_lib/core.mjs";
 import { getJSON, putJSON } from "./_lib/store.mjs";
+import { applyGymRecoveryNote } from "./_lib/oura.mjs";
 import L from "../lib.js";
 
 // Calendar details stay with the sender. Wardrobe only needs Boise time and a dress context.
@@ -55,7 +56,9 @@ export default async function handler(req, res) {
   if (req.method === "GET") {
     if (!hasSession(req)) return send(res, 401, { error: "locked" });
     const m = await getJSON("missions.json");
-    return m ? send(res, 200, mergeDone(m, await getJSON("done.json"))) : send(res, 404, { error: "none yet" });
+    if (!m) return send(res, 404, { error: "none yet" });
+    const today = L.hZone(Date.now(), "America/Boise").day;
+    return send(res, 200, applyGymRecoveryNote(mergeDone(m, await getJSON("done.json")), await getJSON("health.json"), today));
   }
   send(res, 405, { error: "method" });
 }

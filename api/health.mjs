@@ -2,7 +2,7 @@ import { bearerOk, hasSession, originInfo, readBody, send } from "./_lib/core.mj
 import { getJSON, putJSON } from "./_lib/store.mjs";
 import weight, { isWeightRequest } from "./_lib/weight.mjs";
 import biometrics from "./_lib/biometrics.mjs";
-import ouraRoute, { isOuraRequest, maybeSyncOura, mergeBotOura, ouraConfigured } from "./_lib/oura.mjs";
+import ouraRoute, { isOuraRequest, maybeSyncOura, mergeBotOura, ouraConfigured, cleanOura } from "./_lib/oura.mjs";
 import L from "../lib.js"; // shared pure rollover/caps logic (same file the browser runs)
 
 const TZ = "America/Boise"; // same zone the phone hook stamps; a bot day is that calendar
@@ -23,38 +23,6 @@ const bearer = (req) => req.headers.authorization || "";
 // {"oura":{updated, days:[...], weight?}} replaces the stored ring snapshot. {"oura":null} clears it. logs and vacation stay put.
 // After Oura token cutover, a bot oura POST still updates weight, but older days do not replace a fresher direct sync.
 const WAKE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const ISO_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const scoreOk = (v) => v == null || (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100);
-const isoOk = (v) => v == null || (typeof v === "string" && ISO_TZ.test(v) && Number.isFinite(Date.parse(v)));
-function cleanOura(v) {
-  if (v == null) return { value: null };
-  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "bad oura" };
-  if (typeof v.updated !== "string" || !ISO_TZ.test(v.updated) || !Number.isFinite(Date.parse(v.updated))) return { error: "bad oura" };
-  if (!Array.isArray(v.days) || v.days.length > 14) return { error: "bad oura" };
-  const days = [];
-  for (const e of v.days) {
-    if (!e || typeof e !== "object" || Array.isArray(e) || !L.hValidDay(e.day)) return { error: "bad oura" };
-    if (!scoreOk(e.readiness) || !scoreOk(e.sleep) || !isoOk(e.bedtimeStart) || !isoOk(e.bedtimeEnd)) return { error: "bad oura" };
-    if (!(e.steps == null || (Number.isInteger(e.steps) && e.steps >= 0))) return { error: "bad oura" };
-    days.push({
-      day: e.day,
-      readiness: e.readiness == null ? null : e.readiness,
-      sleep: e.sleep == null ? null : e.sleep,
-      bedtimeStart: e.bedtimeStart == null ? null : e.bedtimeStart,
-      bedtimeEnd: e.bedtimeEnd == null ? null : e.bedtimeEnd,
-      steps: e.steps == null ? null : e.steps
-    });
-  }
-  const out = { updated: v.updated, days };
-  if (v.weight != null) {
-    const w = v.weight;
-    if (!w || typeof w !== "object" || Array.isArray(w) || typeof w.latestLb !== "number" || !Number.isFinite(w.latestLb)) return { error: "bad oura" };
-    if (!(w.delta7dLb == null || (typeof w.delta7dLb === "number" && Number.isFinite(w.delta7dLb)))) return { error: "bad oura" };
-    if (!L.hValidDay(w.asOf)) return { error: "bad oura" };
-    out.weight = { latestLb: w.latestLb, delta7dLb: w.delta7dLb == null ? null : w.delta7dLb, asOf: w.asOf };
-  }
-  return { value: out };
-}
 function scaleFrom(entries, today) {
   const rows = (Array.isArray(entries) ? entries : []).filter((e) => e && L.hValidDay(e.day) && e.day <= today && typeof e.weight_lb === "number" && Number.isFinite(e.weight_lb))
     .sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0);
