@@ -572,11 +572,12 @@ test("low readiness adds a recovery note to today's open Gym workout mission onl
 test("PWA resume refetches /api/health and the service worker cache is bumped", async () => {
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
   const sw = await readFile(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(app, /await loadHealth\(\)/);
-  assert.match(app, /applyGymRecoveryNote/);
+  assert.match(app, /loadHealth\(\)\.then\(applyGymRecoveryNote\)/);
+  assert.equal(app.includes("await loadHealth();loadCar()"), false);
+  assert.match(app, /applyGymRecoveryNote\(\)\}catch/);
   assert.match(app, /pageshow[\s\S]*loadHealth\(\)/);
   assert.equal(/visibilitychange[\s\S]{0,220}loadHealth\(\);if\(Date\.now\(\)-lastLoad>600000\)loadMissions\(\)/.test(app), false);
-  assert.match(sw, /lh-shell-15/);
+  assert.match(sw, /lh-shell-16/);
 });
 
 test("seed can store Oura client credentials in the encrypted token blob and refresh uses them", async () => {
