@@ -395,11 +395,11 @@ test("Morning Stack is the creatine log only", () => {
   assert.equal(L.hStrengthParts(rec.st, day).parts[1].label, "Creatine 1 of the last 7 days");
 });
 
-async function renderTraining(state){
+async function renderTraining(state, day = today){
   const source = await readFile(new URL("../overview.js",import.meta.url),"utf8");
   return runInNewContext(source+';healthOverview()',{
-    ...L,HS:state,day0:()=>today,esc:String,IC:{heart:()=>"",dumbbell:()=>""},
-    td2:type=>state.log.some(row=>row.day===today&&row.type===type)
+    ...L,HS:state,day0:()=>day,esc:String,IC:{heart:()=>"",dumbbell:()=>""},
+    td2:type=>state.log.some(row=>row.day===day&&row.type===type)
   });
 }
 test("Morning Stack card copy and tap are creatine only", async () => {
@@ -831,6 +831,52 @@ test("gym and Morning Stack cards can say paused, and walks stay unsupported", a
   assert.match(html,/Cardio<small>Vacation pause/);
   assert.match(html,/5 g creatine · Paused/);
   assert.doesNotMatch(html,/walk/i);
+});
+
+test("Vacation pause shows only on a vacation day; a finished pause keeps the week frozen", async () => {
+  const vac = { start: "2026-12-21", end: "2026-12-26" };
+  const sun = "2026-12-27", sat = "2026-12-26";
+  const held = { ...L.hNew("2026-12-21"), level: 5, vacation: vac };
+
+  assert.equal(L.hVac(held, sat), true);
+  assert.equal(L.hVac(held, sun), false);
+  assert.equal(L.hNums(held, sun).paused, true);
+  assert.equal(L.hNums(held, sun).met, true);
+  assert.equal(L.hNums(held, sun).toGo, 0);
+  const rolled = L.hRollover(held, "2026-12-28");
+  assert.equal(rolled.level, 5);
+  assert.equal(rolled.history.at(-1).paused, true);
+
+  const satHtml = await renderTraining(held, sat);
+  assert.match(satHtml, /Vacation pause/);
+  assert.match(satHtml, /Strength<small>Vacation pause/);
+  assert.match(satHtml, /Cardio<small>Vacation pause/);
+  assert.match(satHtml, /5 g creatine · Paused/);
+  assert.match(satHtml, />Paused</);
+
+  const sunHtml = await renderTraining(held, sun);
+  assert.doesNotMatch(sunHtml, /Vacation pause/);
+  assert.doesNotMatch(sunHtml, /Paused/);
+  assert.match(sunHtml, /No sessions due this week/);
+  assert.match(sunHtml, /Strength<small>No sessions due this week/);
+  assert.match(sunHtml, /Cardio<small>No sessions due this week/);
+  assert.match(sunHtml, /5 g creatine/);
+  assert.doesNotMatch(sunHtml, /5 g creatine · Paused/);
+  assert.match(sunHtml, /Level held/);
+  assert.doesNotMatch(sunHtml, /0% complete/);
+
+  assert.equal(L.hNums(held, sat).vacation, true);
+  assert.equal(L.hNums(held, sun).vacation, false);
+  assert.equal(L.hStrengthParts(held, sat).parts[0].label, "Strength paused");
+  assert.equal(L.hStrengthParts(held, sun).parts[0].label, "No sessions due this week");
+  assert.equal(L.hStrengthParts(held, sun).pct, 0);
+  assert.equal(L.hFocus(held, sun, "12:00").list.find((x) => x.id === "stack").state, "pending");
+  assert.equal(L.hFocus(held, sat, "12:00").list.find((x) => x.id === "stack").state, "off");
+  assert.equal(L.hRecoveryParts(held, sun).parts.find((p) => p.label.startsWith("Creatine")).label, "Creatine 0 of 1 days");
+
+  const character = await readFile(new URL("../character.js", import.meta.url), "utf8");
+  assert.match(character, /stats\.paused\?\(stats\.vacation\?"Week paused":"No sessions due"\)/);
+  assert.doesNotMatch(character, /stats\.paused\?"Week paused"/);
 });
 
 test("Focus wake cutoff follows the scored day, so a later schedule change does not rescore earlier days", () => {
