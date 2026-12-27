@@ -277,7 +277,7 @@ function wardrobeMotion(stage,canvas,notice){
 }
 
 const categories=["Top","Layer","Pants","Shoes","Accessory"];
-export async function openWardrobe(host,{onClose=()=>{},onWear=()=>{},model,fitness,views,signal,stylist}={}){
+export async function openWardrobe(host,{onClose=()=>{},model,fitness,views,signal,stylist}={}){
   if(!host||host.querySelector(".wd"))return;
   const root=document.createElement("section"),previous=document.activeElement;
   root.className="wd";
@@ -500,20 +500,19 @@ export async function openWardrobe(host,{onClose=()=>{},onWear=()=>{},model,fitn
     const files=Array.from(field.files);field.value="";
     try{
       if(field.dataset.file==="preview"){
-        // Keep a JPEG for the closet thumbnail and the small map portrait.
+        // Keep a JPEG for the closet thumbnail.
         const file=files[0],clip=file.type==="video/mp4"||/\.mp4$/i.test(file.name)?file:null;
         const item={...active,preview:await compress(file,!!clip),clip};
-        await record(s=>s.put(item));update(item);if(worn===item.id)await onWear();outfit(item);
+        await record(s=>s.put(item));update(item);outfit(item);
       }else{pending=[null,...files];await nextFile()}
     }catch{message("Couldn’t save this file. Check the format and browser storage.")}
     finally{loading=false}
   };
-  async function equip(value){
+  function equip(value){
     localStorage.setItem(key,JSON.stringify(value));
     worn=value;
-    await onWear();
     if(Array.isArray(value)){
-      render();message("Outfit equipped on the map");
+      render();message("Outfit equipped");
     }else{showCustom(items.find(x=>x.id===value))}
   }
   function showCustom(item){
@@ -542,7 +541,7 @@ export async function openWardrobe(host,{onClose=()=>{},onWear=()=>{},model,fitn
       if(act==="zoom")zoom();
       if(act==="motion")motion.toggle();
       if(act==="prev"||act==="next")step(act==="next"?1:-1);
-      if(act==="wear")await equip([...look]);
+      if(act==="wear")equip([...look]);
       if(act==="closet"){
         try{items=await record(s=>s.getAll());closet()}catch{message("Allow local browser storage to use your closet.")}
       }
@@ -566,7 +565,7 @@ export async function openWardrobe(host,{onClose=()=>{},onWear=()=>{},model,fitn
       if(act==="remove"){
         if(!confirm("Remove "+active.name+" from this browser? Saved sets keep their own copies."))return;
         await record(s=>s.delete(active.id));items=items.filter(x=>x.id!==active.id);chosen=chosen.filter(v=>v!==active.id);
-        if(worn===active.id)await equip([...look]);
+        if(worn===active.id)equip([...look]);
         closet();
       }
       if(act==="build")outfit({parts:chosen.map(id=>items.find(x=>x.id===id)),name:"Outfit "+(1+items.filter(x=>x.kind==="Outfit").length),kind:"Outfit"});
@@ -575,7 +574,7 @@ export async function openWardrobe(host,{onClose=()=>{},onWear=()=>{},model,fitn
         await record(s=>s.put(item));update(item);chosen=[];outfit(item);
       }
       if(act==="sheet")await sheet();
-      if(act==="custom")await equip(active.id);
+      if(act==="custom")equip(active.id);
       if(!b.isConnected&&i!==undefined)root.querySelector('[data-act="'+act+'"][data-i="'+i+'"]')?.focus({preventScroll:true});
     }catch{message("Couldn’t save that change. Check local storage and try again.")}
     finally{loading=false}
@@ -600,10 +599,4 @@ async function currentCustom(){
     const id=JSON.parse(localStorage.getItem(key));
     if(typeof id==="string")return await record(s=>s.get(id));
   }catch{}
-}
-export async function portraitMarker(){
-  const custom=await currentCustom();
-  if(!custom?.preview)return (await sources())[readLook()[0]];
-  const url=URL.createObjectURL(custom.preview);
-  try{return await load(url)}finally{URL.revokeObjectURL(url)}
 }

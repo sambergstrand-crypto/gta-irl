@@ -279,9 +279,7 @@ function buildMarkers(){
   markers.forEach(m=>m.remove());markers=[];if(!bigMap)return;
   const t=targetPin(),brg=t?bearingTo(DATA.player,t):0;
   const me=document.createElement("div");me.className="me2";
-  /* with the 3D Sam the arrow rides the ring (feet cover the middle) */
-  me.innerHTML=`<svg viewBox="-22 -22 44 44"><circle r="19" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="14 8"/>${sam?`<g transform="rotate(${brg}) translate(0 -19)"><circle r="6.500" fill="${INK2}" stroke="#fff" stroke-width="1.500"/><path d="M0-4L3 3 0 1.500-3 3Z" fill="#fff"/></g>`:`<circle r="12" fill="${INK2}"/><g transform="rotate(${brg}) scale(1.1)"><path d="M0-6L5 6 0 3-5 6Z" fill="#fff"/></g>`}</svg>`;
-  if(sam&&sam.attach(me))me.classList.add("sam");
+  me.innerHTML=`<svg viewBox="-22 -22 44 44"><circle r="19" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="14 8"/><circle r="12" fill="${INK2}"/><g transform="rotate(${brg}) scale(1.1)"><path d="M0-6L5 6 0 3-5 6Z" fill="#fff"/></g></svg>`;
   markers.push(new maplibregl.Marker({element:me,anchor:"center"}).setLngLat([DATA.player.lon,DATA.player.lat]).addTo(bigMap));
   const G=mGroups(),items=livePins().filter(p=>p.type==="Car").map(p=>({p})).concat(G.map(g=>({p:g.oneoff?{id:g.key,type:g.type,name:g.name,lat:g.lat,lon:g.lon}:g.pin,g})));
   lastSig=mSig();
@@ -302,9 +300,7 @@ function buildMarkers(){
   }
   updateRoute();declutter();
 }
-let lastSig="",sam=null;
-function samInit(){if(sam!==null)return;sam=false;import("./sam3d.js").then(m=>m.ready()).then(m=>{sam=m;if(bigMap)buildMarkers();if(tab!=="character"&&q.get("wardrobe")==="1")m.wardrobe()}).catch(()=>{})}
-
+let lastSig="";
 const mSig=()=>JSON.stringify(mGroups().map(g=>[g.key,g.open,g.lat,g.lon,g.name,g.type]));
 function panIntoClear(el){
   const f=$("#frame"),fr=f.getBoundingClientRect(),k=fr.width/f.offsetWidth||1,R=e=>{const r=e.getBoundingClientRect();return{l:(r.left-fr.left)/k,r:(r.right-fr.left)/k,t:(r.top-fr.top)/k,b:(r.bottom-fr.top)/k}};
@@ -325,16 +321,6 @@ function declutter(){
     el.style.setProperty("--dx",dx+"px");
     el.classList.toggle("lab",sel||(a.m._big&&!hide)||(z>=14.5&&!hide));
     el.style.zIndex=a.pr<0?5:3;placed.push(a)}
-  samSpread();
-}
-/* when the player stands on a pin, the 3D Sam steps sideways so the pin stays readable and tappable (ring stays on the true spot) */
-function samSpread(){
-  const me=markers[0],c=sam&&me&&me.getElement().querySelector("canvas.sam3d");if(!c)return;
-  const P=bigMap.project(me.getLngLat()),pins=markers.filter(m=>m._p&&m.getElement().style.display!=="none").map(m=>{const q=bigMap.project(m.getLngLat());return{x:q.x,y:q.y,w:m.getElement().classList.contains("lab")?140:0}});
-  const hit=s=>pins.filter(p=>p.x-15<P.x+s+22&&p.x+15+p.w>P.x+s-22&&p.y-44<P.y&&p.y>P.y-84).length;
-  const W=mapwrap.clientWidth,ok=v=>P.x+v-30>=56&&P.x+v+30<=W-8; // clear of the left rail and the map edge
-  let s=0,best=hit(0);for(const v of [-44,44,-80,80,-116,116])if(ok(v)&&hit(v)<best){best=hit(v);s=v}
-  c.style.left=(-30+s)+"px";
 }
 /* ---- sheet / pin editing ---- */
 function toast(t){let e=$("#toast");if(!e){e=document.createElement("div");e.id="toast";e.className="glass";scr.appendChild(e)}e.textContent=t;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",2600)}
@@ -549,6 +535,14 @@ function selectTab(next){
   hideCard();tab=next;renderUI();
   $("#rail .on")?.focus({preventScroll:true});
 }
+// Keep the standalone wardrobe link available without loading character files on the map.
+function afterUnlock(){
+  syncCharacter();
+  if(!locked&&tab!=="character"&&q.get("wardrobe")==="1"){
+    import("./sam3d.js").then(m=>{if(!locked&&tab!=="character")m.wardrobe()})
+      .catch(()=>toast("Couldn’t open wardrobe. Try the Character tab."));
+  }
+}
 function syncCharacter(){
   const visible=tab==="character"&&!locked&&API!==null;
   mapwrap.inert=tab==="character";
@@ -565,7 +559,6 @@ function syncCharacter(){
       day:day0, api:()=>API,
       training:()=>hNums(hRollover(HS,day0()),day0()),
       openHealth:()=>selectTab("health"), exit:()=>selectTab("map"),
-      onWear:()=>sam&&sam.refreshPortrait(),
       onLock:()=>showLock(true)
     });
   }).catch(()=>{
@@ -667,7 +660,7 @@ function showLock(registered){locked=true;syncCharacter();let L=document.getElem
   go.textContent="Unlock";go.style.display=registered?"":"none";
   const showSetup=v=>{code.style.display=set.style.display=v?"":"none"};showSetup(!registered||!!SETUP);add.style.display=registered&&!SETUP?"":"none";if(SETUP)code.value=SETUP;
   add.onclick=()=>{showSetup(true);add.style.display="none"};
-  const done=()=>{L.remove();locked=false;samInit();syncCharacter();loadMissions()};
+  const done=()=>{L.remove();locked=false;afterUnlock();loadMissions()};
   const login=async()=>{const o=await apiPost("passkey/login-options");
     const resp=await SimpleWebAuthnBrowser.startAuthentication({optionsJSON:o});await apiPost("passkey/login-verify",{response:resp});done()};
   go.onclick=async()=>{msg("");try{await login()}catch(e){msg("Could not unlock")}};
@@ -710,7 +703,7 @@ async function loadMissions(){if(API===null||locked)return;if(typeof navigator!=
   if(JSON.stringify(l)===JSON.stringify(DATA.missions))return;
   DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap)updateRoute()}catch(e){const s=!gotNet&&snapLoad(store);if(s&&Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length;selM=Math.min(selM,s.missions.length-1);renderUI()}if(API)markOffline()}}
 /* poll at most hourly and only while visible; refresh on becoming visible after 10+ minutes */
-initGate().then(()=>{if(!locked)samInit();syncCharacter()});setInterval(()=>{if(document.visibilityState==="visible")loadMissions()},3600000);
+initGate().then(afterUnlock);setInterval(()=>{if(document.visibilityState==="visible")loadMissions()},3600000);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(Date.now()-lastLoad>600000)loadMissions()});
 /* live location. A denied or missing fix keeps the last saved spot, or the Work pin if this phone has never had one. No city is invented. */
 function worldOn(){

@@ -1,5 +1,5 @@
 import {readMedia} from "./media.js";
-// The map plays a small idle loop. Only the full-screen viewer loads Three.js and the rig.
+// Only the full-screen viewer loads Three.js and the rig.
 const FILE="assets/sam.glb",H=1.8,still=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
 const dpr=()=>Math.min(devicePixelRatio||1,2);
 let gltfP=null;
@@ -54,53 +54,10 @@ function shadowMesh(){
   m.rotation.x=-Math.PI/2;m.position.y=.003;return m;
 }
 
-import {openWardrobe,portraitMarker} from "./wardrobe.js";
-let marker, sheet, timer, sel, portrait;
-async function refreshPortrait(){
-  try{portrait=await portraitMarker()}catch{portrait=null}
-  paintMarker();
-}
-function wardrobe(){
-  openWardrobe(document.getElementById("scr"),{onWear:refreshPortrait,model:openSelect});
-}
-function paintMarker(){
-  clearTimeout(timer);
-  if(!marker?.isConnected||document.hidden||sel)return;
-  const ctx=marker.getContext("2d"),frame=still()?0:Math.floor(performance.now()*.012)%48;
-  ctx.clearRect(0,0,120,168);
-  if(portrait){
-    const side=Math.min(portrait.width*.72,portrait.height*.56);
-    ctx.save();
-    ctx.beginPath();ctx.arc(60,101,54,0,Math.PI*2);
-    ctx.shadowColor="#20162e99";ctx.shadowBlur=9;ctx.fill();ctx.shadowBlur=0;
-    ctx.clip();ctx.drawImage(portrait,(portrait.width-side)/2,0,side,side,6,47,108,108);
-    ctx.lineWidth=11;ctx.strokeStyle="#181722";ctx.stroke();
-    ctx.lineWidth=6;ctx.strokeStyle="#93f5d5";ctx.stroke();ctx.restore();
-    return;
-  }
-  if(!sheet)return;
-  ctx.drawImage(sheet,frame%8*120,Math.floor(frame/8)*168,120,168,0,0,120,168);
-  if(!still())timer=setTimeout(paintMarker,1000/12);
-}
-document.addEventListener("visibilitychange",paintMarker);
-export async function ready(){
-  sheet=new Image();sheet.src="assets/sam-idle.webp";try{await sheet.decode()}catch{sheet=null}
-  marker=document.createElement("canvas");marker.className="sam3d";
-  marker.width=120;marker.height=168;marker.style.width="60px";marker.style.height="84px";
-  marker.tabIndex=0;marker.setAttribute("role","button");marker.setAttribute("aria-label","View Sam");
-  let down;
-  marker.onpointerdown=e=>{e.stopPropagation();down=[e.clientX,e.clientY]};
-  marker.onclick=e=>{
-    e.stopPropagation();
-    if(!e.detail||(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<8))wardrobe();
-  };
-  marker.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();wardrobe()}};
-  refreshPortrait();
-  return {attach,openSelect,wardrobe,refreshPortrait};
-}
-function attach(el){
-  if(!marker)return false;
-  el.appendChild(marker);requestAnimationFrame(paintMarker);return true;
+import {openWardrobe} from "./wardrobe.js";
+let sel;
+export function wardrobe(){
+  return openWardrobe(document.getElementById("scr"),{model:openSelect});
 }
 
 function portraitControls(rg){
@@ -149,7 +106,7 @@ export async function openSelect(){
   ov.innerHTML=`<canvas></canvas><h2>SAM</h2><div class="sh">Drag to turn · Pinch or scroll to zoom</div>
     <div class="sb glass"><button data-a="Portrait" class="chip on">Portrait</button><button data-a="Smile" class="chip">Smile</button><button data-a="Idle" class="chip">Idle</button><button data-a="Walk" class="chip">Walk</button></div>
     <button class="sx glass" aria-label="Close">&#10005;</button><div class="glass" role="status">Loading Sam…</div>`;
-  sel=ov;host.appendChild(ov);paintMarker();
+  sel=ov;host.appendChild(ov);
   const cv=ov.querySelector("canvas"),status=ov.querySelector("[role=status]"),exit=ov.querySelector(".sx");
   let r,sc,cam,rg,sh,ro,keyLight,raf=0,last=0;
   const key=e=>{if(e.key==="Escape")close()};
@@ -160,7 +117,7 @@ export async function openSelect(){
     sc?.userData.rt?.dispose();keyLight?.forEach(light=>light.shadow.dispose());
     if(sh){sh.material.map.dispose();sh.material.dispose();sh.geometry.dispose()}
     if(r){r.dispose();r.forceContextLoss()}
-    ov.remove();sel=null;paintMarker();previous?.focus();
+    ov.remove();sel=null;previous?.focus();
   }
   addEventListener("keydown",key);exit.onclick=close;exit.focus();
   try{

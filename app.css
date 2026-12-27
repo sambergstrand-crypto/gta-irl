@@ -70,7 +70,7 @@ button,input{font-family:inherit;font-weight:inherit}
 .pinw.lab .pl{display:block}
 .pinw.car{width:30px;height:18px}.pinw.car svg{width:30px;height:18px;filter:drop-shadow(0 2px 2px rgba(31,36,48,.35))}.pinw.car .pl{top:0}
 .pinw.target:before{content:"";position:absolute;left:-6px;top:-6px;width:42px;height:48px;border-radius:50%;border:3px solid var(--pink);box-shadow:0 0 10px 2px rgba(232,169,196,.9);pointer-events:none;margin-left:var(--dx,0px)}
-.me2{width:0;height:0;pointer-events:none;z-index:1}
+.me2{width:0;height:0;pointer-events:none;z-index:6}
 .me2 svg{position:absolute;left:-22px;top:-22px;width:44px;height:44px}
 /* sheet / toast */
 #sheet{position:absolute;left:50%;bottom:calc(60px + var(--sab));transform:translateX(-50%);width:min(320px,calc(100% - 100px));padding:14px;z-index:8;display:flex;flex-direction:column;gap:10px;font-size:14px}
@@ -209,8 +209,6 @@ button,input{font-family:inherit;font-weight:inherit}
 @media (prefers-reduced-motion:reduce){#payday{animation:none}}
 
 #homeask{position:absolute;left:50%;top:calc(120px + var(--sat));transform:translateX(-50%);z-index:8;padding:10px 12px;border-radius:16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;font-size:12px;max-width:calc(100% - 24px)}#homeask span{width:100%;text-align:center}
-/* 3D Sam: marker canvas stands on the coordinate; only its own box takes taps */
-.me2 canvas.sam3d{position:absolute;left:-30px;top:-84px;pointer-events:auto;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent}
 #samsel{position:absolute;inset:0;z-index:30;overflow:hidden;color:#fff;background:linear-gradient(180deg,#17061755,transparent 24%,transparent 70%,#07111e80),url("assets/sam-shore.jpg") center/cover no-repeat,#3d3846;animation:ssin .25s ease-out;user-select:none;-webkit-user-select:none}
 @keyframes ssin{from{opacity:0}to{opacity:1}}
 #samsel h2{position:absolute;top:calc(13px + var(--sat));left:calc(19px + var(--sal));font:italic 900 28px/40px "Avenir Next Condensed","Arial Narrow",sans-serif;letter-spacing:1px;text-shadow:0 1px 10px #17142f80;pointer-events:none}
@@ -224,4 +222,3 @@ button,input{font-family:inherit;font-weight:inherit}
 #samsel [role=status]{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:14px;padding:12px 18px;text-align:center}
 #samsel[aria-busy=true] .sb,#samsel[aria-busy=true] .sh{visibility:hidden}
 @media (prefers-reduced-motion:reduce){#samsel{animation:none}}
-.me2.sam{z-index:6}

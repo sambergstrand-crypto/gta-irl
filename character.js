@@ -49,7 +49,7 @@ function chart(points,days,today){
     ${coords.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===coords.length-1?4:2}" fill="currentColor"/>`).join("")}</svg>`;
 }
 
-export function mountCharacter(host,{signal,training,day,api,onWear,onLock,openHealth,exit}){
+export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,exit}){
   const fitness=document.createElement("aside");
   fitness.className="fitness";fitness.setAttribute("aria-label","Fitness");
   const local=["localhost","127.0.0.1","[::1]"].includes(location.hostname);
@@ -134,7 +134,7 @@ export function mountCharacter(host,{signal,training,day,api,onWear,onLock,openH
   views.setAttribute("aria-label","Character view");
   views.innerHTML='<button data-view="wardrobe">Wardrobe</button><button data-view="fitness">Fitness</button>';
   host.replaceChildren(views);
-  openWardrobe(host,{signal,fitness,views,onClose:exit,onWear,
+  openWardrobe(host,{signal,fitness,views,onClose:exit,
     stylist:config=>createStylist({...config,day,api,onLock,demo})
   });
 
