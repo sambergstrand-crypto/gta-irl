@@ -100,7 +100,7 @@ export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,e
         const p=latestPoint(i),date=p&&(i===1||p.day!==today)?stamp(p.day):"";
         return `<button data-cmd="m${i}" aria-pressed="${i===selected}" style="--accent:${tint}">${svg(d)}<span>${name}${date?'<small>'+date+'</small>':""}</span><b>${reading(i)}</b></button>`;
       }).join("")}</div>
-      <button class="bio-training" data-cmd="health"><span>Training ${svg("M9 5l7 7-7 7")}</span><small>${stats.paused?"Week paused":stats.strength+" lifts · "+stats.cardio+" cardio"}</small></button>`;
+      <button class="bio-training" data-cmd="health"><span>Training ${svg("M9 5l7 7-7 7")}</span><small>${stats.paused?(stats.vacation?"Week paused":"No sessions due"):stats.strength+" lifts · "+stats.cardio+" cardio"}</small></button>`;
     if(focused)fitness.querySelector(`[data-cmd="${focused}"]`)?.focus({preventScroll:true});
   }
   async function refresh(){
