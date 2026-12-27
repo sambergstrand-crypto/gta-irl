@@ -109,17 +109,17 @@ function healthOverview(){
   const stack=td2("creatine");
   const workout=(type,label,icon,need)=>{
     const count=s.log.filter(e=>e.day===today&&e.type===type).length;
-    const paused=vacation||n.paused||!need;
+    const idle=vacation?"Vacation pause":!need?"No sessions due this week":"";
     return `<div class="ov-row ov-${type}">
       <i aria-hidden="true">${IC[icon]("currentColor")}</i>
-      <div>${label}<small>${paused?"Vacation pause":n[type]+" of "+need+" this week"}</small></div>
+      <div>${label}<small>${idle||n[type]+" of "+need+" this week"}</small></div>
       <div class="ov-actions">
         ${count?`<button data-u="${type}" aria-label="Undo today's last ${type} workout">Undo</button>`:""}
         <button data-s="${type}" aria-label="Log ${type} workout" ${count>=3?"disabled":""}>${count>=3?"Max":"+ Log"}</button>
       </div>
     </div>`;
   };
-  const goal=n.paused?"Vacation pause":n.met?"Goal met · Level up Sunday night":n.toGo+" to go · "+n.daysLeft+(n.daysLeft===1?" day":" days")+" left";
+  const goal=vacation?"Vacation pause":n.paused?"No sessions due this week":n.met?"Goal met · Level up Sunday night":n.toGo+" to go · "+n.daysLeft+(n.daysLeft===1?" day":" days")+" left";
   return `<div class="ov-spread">
     <section class="ov-feature ov-training">
       <div class="ov-pair"><h2>Weekly training</h2><span>${overviewDate(s.weekStart)} – ${overviewDate(hAdd(s.weekStart,6))}</span></div>
@@ -129,7 +129,7 @@ function healthOverview(){
           <circle cx="105" cy="105" r="85" stroke="#46374e"/>
           <circle cx="105" cy="105" r="85" stroke="#ff94be" stroke-dasharray="${n.healthPct*100} 100" pathLength="100"/>
         </svg>
-        <div>${IC.heart("#ff94be")}<strong>Level ${s.level}</strong><span>${n.paused?"Paused":Math.round(n.healthPct*100)+"% complete"}</span></div>
+        <div>${IC.heart("#ff94be")}<strong>Level ${s.level}</strong><span>${vacation?"Paused":Math.round(n.healthPct*100)+"% complete"}</span></div>
       </div>
       <p>${goal}</p>
     </section>

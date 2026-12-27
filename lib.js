@@ -187,7 +187,7 @@ function hOpen(st,today,ty){let hit=0,open=0;for(let k=0;k<7;k++){const d=hAdd(t
 const hR1=n=>Math.round(n*10)/10;
 /* each stat returns {pct (0..1), parts:[{label,delta}]} where delta is in percentage points and the parts add up to pct*100 (a final "Capped" part covers any clamp) */
 function hStrengthParts(st,today){const w=hWeek(st),need=hWeekNeed(st,st.weekStart),s=Math.min(need.strengthNeed,w.strength),cr=hOpen(st,today,"creatine"),
-  workout=need.strengthNeed?s/need.strengthNeed*80:0,parts=[{label:need.strengthNeed?s+" of "+need.strengthNeed+" strength workouts this week":"Strength paused",delta:workout},{label:cr.label,delta:cr.frac*20}];
+  workout=need.strengthNeed?s/need.strengthNeed*80:0,parts=[{label:need.strengthNeed?s+" of "+need.strengthNeed+" strength workouts this week":hVac(st,today)?"Strength paused":"No sessions due this week",delta:workout},{label:cr.label,delta:cr.frac*20}];
   return{pct:(workout+cr.frac*20)/100,parts}}
 /* protein days are the separate 135–150 g target. Creatine days are Morning Stack. Neither replaces the other. Protein is not paused. */
 function hOuraAvg(st,today){const from=hAdd(today,-6),vals=[];
