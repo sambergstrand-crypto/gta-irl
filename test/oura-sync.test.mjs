@@ -539,12 +539,13 @@ test("low readiness adds a recovery note to today's open Gym workout mission onl
     ]
   };
   const noted = applyGymRecoveryNote(list, { oura: { days } }, mon);
-  assert.match(noted.missions[0].note, /Oura readiness is low today \(62\)/);
-  assert.match(noted.missions[0].note, /Drop lifting load 10–15%/);
+  assert.equal(noted.missions[0].note, "Oura readiness is low today (62). Drop lifting load 10–15% or swap to an easy Zone 2 walk.");
   assert.equal(noted.missions[1].note, "Easy cardio.");
   assert.equal(noted.missions[2].note, "Done already.");
   assert.equal(applyGymRecoveryNote({ ...list, updated: "2026-12-27T13:00:00.000Z" }, { oura: { days } }, mon).missions[0].note, "Lower body.");
   assert.equal(applyGymRecoveryNote(list, { oura: { days } }, "2026-12-29").missions[0].note, "Lower body.");
+  assert.equal(applyGymRecoveryNote({ ...list, updated: "not-a-date" }, { oura: { days } }, mon).missions[0].note, "Lower body.");
+  assert.equal(applyGymRecoveryNote({ missions: list.missions }, { oura: { days } }, mon).missions[0].note, "Lower body.");
 
   const fourteen = [];
   for (let k = 0; k < 14; k++) fourteen.push({ day: L.hAdd(mon, -k), readiness: k === 0 ? 74 : 86, sleep: 80, bedtimeStart: null, bedtimeEnd: null, steps: 1 });
@@ -563,7 +564,7 @@ test("low readiness adds a recovery note to today's open Gym workout mission onl
   await missions({ method: "GET", headers: { cookie: cookie() }, url: "/api/missions" }, gotRes);
   const got = gotRes;
   const dow = (new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7;
-  if ([0, 2, 4].includes(dow)) assert.match(got.json.missions[0].note, /Oura readiness is low today \(60\)/);
+  if ([0, 2, 4].includes(dow)) assert.equal(got.json.missions[0].note, "Oura readiness is low today (60). Drop lifting load 10–15% or swap to an easy Zone 2 walk.");
   else assert.equal(got.json.missions[0].note, "Push day.");
   assert.equal((await getJSON("missions.json")).missions[0].note, stored.missions[0].note);
 });
@@ -571,9 +572,59 @@ test("low readiness adds a recovery note to today's open Gym workout mission onl
 test("PWA resume refetches /api/health and the service worker cache is bumped", async () => {
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
   const sw = await readFile(new URL("../sw.js", import.meta.url), "utf8");
-  assert.match(app, /visibilitychange[\s\S]*loadHealth\(\)/);
+  assert.match(app, /await loadHealth\(\)/);
+  assert.match(app, /applyGymRecoveryNote/);
   assert.match(app, /pageshow[\s\S]*loadHealth\(\)/);
-  assert.match(sw, /lh-shell-14/);
+  assert.equal(/visibilitychange[\s\S]{0,220}loadHealth\(\);if\(Date\.now\(\)-lastLoad>600000\)loadMissions\(\)/.test(app), false);
+  assert.match(sw, /lh-shell-15/);
+});
+
+test("seed can store Oura client credentials in the encrypted token blob and refresh uses them", async () => {
+  await resetStore();
+  const savedId = process.env.OURA_CLIENT_ID, savedSecret = process.env.OURA_CLIENT_SECRET;
+  delete process.env.OURA_CLIENT_ID;
+  delete process.env.OURA_CLIENT_SECRET;
+  try {
+    const seeded = await call({
+      method: "POST",
+      headers: auth(),
+      url: "/api/health?route=oura",
+      query: { route: "oura" },
+      body: seedTokens({
+        client_id: "stored-client-id",
+        client_secret: "stored-client-secret",
+        expires_at: Math.floor(Date.now() / 1000) - 10
+      })
+    });
+    assert.equal(seeded.statusCode, 200);
+    const disk = await readFile(path.join(dir, "oura-tokens.json"), "utf8");
+    assert.equal(disk.includes("stored-client-id"), false);
+    assert.equal(disk.includes("stored-client-secret"), false);
+    const status = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" } });
+    assert.equal(status.json.clientId, true);
+    assert.equal(status.json.clientSecret, true);
+    assert.equal(JSON.stringify(status.json).includes("stored-client"), false);
+
+    const mock = installFetch(async (href, opts) => {
+      if (!href.startsWith(TOKEN_URL)) throw new Error(href);
+      const body = String(opts.body || "");
+      assert.match(body, /client_id=stored-client-id/);
+      assert.match(body, /client_secret=stored-client-secret/);
+      return jsonResponse(200, { token_type: "bearer", access_token: "access-from-stored-client", refresh_token: "refresh-from-stored-client", expires_in: 3600 });
+    });
+    try {
+      const access = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura-access", query: { route: "oura-access" } });
+      assert.equal(access.statusCode, 200);
+      assert.equal(access.json.access_token, "access-from-stored-client");
+      assert.equal("client_id" in access.json, false);
+      assert.equal("client_secret" in access.json, false);
+    } finally {
+      mock.restore();
+    }
+  } finally {
+    process.env.OURA_CLIENT_ID = savedId;
+    process.env.OURA_CLIENT_SECRET = savedSecret;
+  }
 });
 
 test.after(async () => { await rm(dir, { recursive: true, force: true }); });

@@ -12,8 +12,8 @@ const USER_AGENT = "LifeHUD/1.0";
 const TOKEN_BLOB = "oura-tokens.json";
 const SYNC_BLOB = "oura-sync.json";
 const REFRESH_SKEW_SEC = 300;
-const LOCK_MS = 45000;
-const LOCK_WAIT_MS = 30000;
+const LOCK_MS = 25000;
+const LOCK_WAIT_MS = 20000;
 const ISO_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const WORKOUT_TITLE = /^(Workout(?: [ABC])?)$/i;
 const RECOVERY_NOTE = (n) => `Oura readiness is low today (${n}). Drop lifting load 10–15% or swap to an easy Zone 2 walk.`;
@@ -32,7 +32,7 @@ const timeoutMs = () => {
 };
 const refreshTimeoutMs = () => {
   const n = Number(process.env.OURA_REFRESH_TIMEOUT_MS);
-  return Number.isFinite(n) && n > 0 ? n : 20000;
+  return Number.isFinite(n) && n > 0 ? n : 15000;
 };
 
 export function ouraLive() {
@@ -178,7 +178,7 @@ function cleanSeed(j) {
   if (typeof j.refresh_token !== "string" || !j.refresh_token) return { error: "bad tokens" };
   const obtained = Number(j.obtained_at), expires = Number(j.expires_at);
   if (!Number.isFinite(obtained) || !Number.isFinite(expires)) return { error: "bad tokens" };
-  return {
+  const c = {
     value: {
       token_type: typeof j.token_type === "string" ? j.token_type : "bearer",
       access_token: j.access_token,
@@ -190,6 +190,10 @@ function cleanSeed(j) {
       expires_at: expires
     }
   };
+  if (typeof j.client_id === "string" && j.client_id) c.value.client_id = j.client_id;
+  if (typeof j.client_secret === "string" && j.client_secret) c.value.client_secret = j.client_secret;
+  if ((c.value.client_id && !c.value.client_secret) || (!c.value.client_id && c.value.client_secret)) return { error: "bad tokens" };
+  return c;
 }
 
 let chain = Promise.resolve();
@@ -247,8 +251,13 @@ async function persistTokens(tokens, lock) {
   throw new Error("persist failed");
 }
 
+function clientPair(tokens) {
+  const cid = (tokens && typeof tokens.client_id === "string" && tokens.client_id) || process.env.OURA_CLIENT_ID || "";
+  const csec = (tokens && typeof tokens.client_secret === "string" && tokens.client_secret) || process.env.OURA_CLIENT_SECRET || "";
+  return { cid, csec };
+}
 async function refreshTokens(tokens) {
-  const cid = process.env.OURA_CLIENT_ID, csec = process.env.OURA_CLIENT_SECRET;
+  const { cid, csec } = clientPair(tokens);
   if (!cid || !csec) throw new Error("missing client");
   const body = new URLSearchParams({
     grant_type: "refresh_token",
@@ -277,7 +286,9 @@ async function refreshTokens(tokens) {
       claims: next.claims && typeof next.claims === "object" ? next.claims : (tokens.claims || {}),
       expires_in: Number(next.expires_in) || 86400,
       obtained_at: now,
-      expires_at: now + (Number(next.expires_in) || 86400)
+      expires_at: now + (Number(next.expires_in) || 86400),
+      ...(tokens.client_id ? { client_id: tokens.client_id } : {}),
+      ...(tokens.client_secret ? { client_secret: tokens.client_secret } : {})
     };
   } finally {
     clearTimeout(timer);
@@ -407,26 +418,26 @@ export async function syncOuraIfDue(force = false) {
   const params = { start_date: L.hAdd(today, -13), end_date: L.hAdd(today, 1) };
   try {
     let tokens = await getValidTokens(false);
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), timeoutMs());
+    const fetchOnce = async (accessToken) => {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), timeoutMs());
+      try {
+        return await Promise.race([
+          fetchFour(accessToken, params, ac.signal),
+          new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("timeout"), { name: "AbortError" })), timeoutMs()))
+        ]);
+      } finally {
+        clearTimeout(timer);
+        ac.abort();
+      }
+    };
     let results;
     try {
-      const run = async () => {
-        try {
-          return await fetchFour(tokens.access_token, params, ac.signal);
-        } catch (e) {
-          if (e.status !== 401) throw e;
-          tokens = await getValidTokens(true, tokens.access_token);
-          return fetchFour(tokens.access_token, params, ac.signal);
-        }
-      };
-      results = await Promise.race([
-        run(),
-        new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("timeout"), { name: "AbortError" })), timeoutMs()))
-      ]);
-    } finally {
-      clearTimeout(timer);
-      ac.abort();
+      results = await fetchOnce(tokens.access_token);
+    } catch (e) {
+      if (e.status !== 401) throw e;
+      tokens = await getValidTokens(true, tokens.access_token);
+      results = await fetchOnce(tokens.access_token);
     }
     const wrote = await writeHudSnapshot(collectDays(results), today);
     if (wrote.skipped) {
@@ -474,7 +485,10 @@ export function lowReadiness(oura, today) {
 
 export function applyGymRecoveryNote(list, health, today) {
   if (!list || !Array.isArray(list.missions)) return list;
-  const updatedDay = typeof list.updated === "string" ? L.hZone(Date.parse(list.updated), TZ).day : "";
+  if (typeof list.updated !== "string") return list;
+  const updatedMs = Date.parse(list.updated);
+  if (!Number.isFinite(updatedMs)) return list;
+  const updatedDay = L.hZone(updatedMs, TZ).day;
   if (updatedDay !== today) return list;
   const dow = (new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7;
   if (![0, 2, 4].includes(dow)) return list;
@@ -485,10 +499,9 @@ export function applyGymRecoveryNote(list, health, today) {
   const missions = list.missions.map((m) => {
     if (!m || m.done) return m;
     if (m.cat !== "health" || m.pin !== "Gym" || !WORKOUT_TITLE.test(String(m.title || "").trim())) return m;
-    if (typeof m.note === "string" && m.note.includes(note)) return m;
+    if (m.note === note) return m;
     changed = true;
-    const next = m.note ? `${m.note} ${note}` : note;
-    return { ...m, note: next.slice(0, 300) };
+    return { ...m, note };
   });
   return changed ? { ...list, missions } : list;
 }
@@ -535,12 +548,13 @@ export default async function ouraRoute(req, res) {
     const tokens = configured ? decryptTokens(await getJSON(TOKEN_BLOB)) : null;
     const last = await getJSON(SYNC_BLOB);
     const lastSync = last && typeof last === "object" ? { at: last.at || null, ok: last.ok === true, error: last.error || null } : null;
+    const pair = clientPair(tokens);
     return send(res, 200, {
       configured,
       expires_at: tokens ? tokens.expires_at : null,
       lastSync,
-      clientId: !!process.env.OURA_CLIENT_ID,
-      clientSecret: !!process.env.OURA_CLIENT_SECRET
+      clientId: !!pair.cid,
+      clientSecret: !!pair.csec
     });
   }
   if (req.method !== "POST") return send(res, 405, { error: "method" });

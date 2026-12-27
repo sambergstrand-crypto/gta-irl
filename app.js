@@ -710,10 +710,16 @@ function playPay(){if(paying||locked||!payQ.length)return;const p=payQ.shift(),c
   if(!calm){const f=t=>{if(done)return;const k=Math.min(1,(t-t0)/D);b.textContent=cash(Math.round(p.amount*(1-(1-k)**3)*100)/100);if(k<1)requestAnimationFrame(f);else scr.classList.remove("paying")};requestAnimationFrame(f)}
   setTimeout(()=>el.classList.add("out"),calm?2600:D+2000);setTimeout(end,calm?3000:D+2400)}
 async function loadMoney(){try{const r=await fetch(API?"api/money":"money.json",{cache:"no-store",credentials:"include"});if(!r.ok)throw 0;const m=cleanMoney(await r.json());if(m)checkPayday(m);if(API&&m)snapSave(store,{at:Date.now(),money:m});if(!m||JSON.stringify(m)===JSON.stringify(MONEY))return;MONEY=m;renderUI()}catch(e){const s=API&&snapLoad(store);if(s&&s.money&&!MONEY){MONEY=s.money;renderUI()}if(API)markOffline()}}
-async function loadMissions(){if(API===null||locked)return;if(typeof navigator!=="undefined"&&navigator.onLine===false){const s=snapLoad(store);if(s)applySnap(s);if(API)markOffline();return}loadHealth();loadCar();loadMoney();if(API)loadPins().then(askHome);lastLoad=Date.now();try{const r=await fetch(API?"api/missions":"missions.json",{cache:"no-store",credentials:"include"});
-  if(API&&r.status===401){showLock(true);return}if(!r.ok)throw 0;const l=cleanMissions(await r.json());if(!l)throw 0;gotNet=true;if(API)snapSave(store,{at:Date.now(),missions:l});clearDataOffline();
-  if(JSON.stringify(l)===JSON.stringify(DATA.missions))return;
-  selSet=false;DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap&&!userMoved)fitAll()}catch(e){const s=!gotNet&&snapLoad(store);if(s&&Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length;selM=Math.min(selM,s.missions.length-1);renderUI()}if(API)markOffline()}}
+function applyGymRecoveryNote(){const today=day0(),dow=(new Date(today+"T00:00:00Z").getUTCDay()+6)%7;if(![0,2,4].includes(dow)||!DATA.missionsUpdated)return;const ms=Date.parse(DATA.missionsUpdated);if(!isFinite(ms)||hZone(ms).day!==today)return;
+  const days=HS&&HS.oura&&Array.isArray(HS.oura.days)?HS.oura.days:[],row=days.find(d=>d&&d.day===today),score=row&&typeof row.readiness==="number"&&isFinite(row.readiness)?row.readiness:null;if(score==null)return;
+  let low=score<70?score:null;if(low==null){const from=hAdd(today,-13),win=days.filter(d=>d&&d.day>=from&&d.day<=today&&typeof d.readiness==="number"&&isFinite(d.readiness));if(win.length>=14){const avg=win.reduce((s,d)=>s+d.readiness,0)/win.length;if(score<=avg-10)low=score}}
+  if(low==null)return;const note="Oura readiness is low today ("+Math.round(low)+"). Drop lifting load 10–15% or swap to an easy Zone 2 walk.";
+  let changed=false;for(const m of DATA.missions){if(!m||m.done||m.cat!=="health"||m.pin!=="Gym"||!/^Workout(?: [ABC])?$/i.test(String(m.title||"").trim()))continue;if(m.note!==note){m.note=note;changed=true}}
+  if(changed)renderUI()}
+async function loadMissions(){if(API===null||locked)return;if(typeof navigator!=="undefined"&&navigator.onLine===false){const s=snapLoad(store);if(s)applySnap(s);if(API)markOffline();return}await loadHealth();loadCar();loadMoney();if(API)loadPins().then(askHome);lastLoad=Date.now();try{const r=await fetch(API?"api/missions":"missions.json",{cache:"no-store",credentials:"include"});
+  if(API&&r.status===401){showLock(true);return}if(!r.ok)throw 0;const raw=await r.json(),l=cleanMissions(raw);if(!l)throw 0;gotNet=true;DATA.missionsUpdated=typeof raw.updated==="string"?raw.updated:"";if(API)snapSave(store,{at:Date.now(),missions:l});clearDataOffline();
+  if(JSON.stringify(l)!==JSON.stringify(DATA.missions)){selSet=false;DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap&&!userMoved)fitAll()}
+  applyGymRecoveryNote()}catch(e){const s=!gotNet&&snapLoad(store);if(s&&Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length;selM=Math.min(selM,s.missions.length-1);renderUI()}if(API)markOffline()}}
 /* poll at most hourly and only while visible; refresh on becoming visible after 10+ minutes */
 initGate().then(afterUnlock);
 setInterval(()=>{
@@ -721,8 +727,8 @@ setInterval(()=>{
   if(bigMap&&themePreference()==="auto")applyMapTheme();
   loadMissions();
 },3600000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(bigMap&&themePreference()==="auto")applyMapTheme();if(API)loadHealth();if(Date.now()-lastLoad>600000)loadMissions()});
-addEventListener("pageshow",e=>{if(e.persisted&&API)loadHealth()});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(bigMap&&themePreference()==="auto")applyMapTheme();if(Date.now()-lastLoad>600000)loadMissions();else if(API)loadHealth().then(applyGymRecoveryNote)});
+addEventListener("pageshow",e=>{if(e.persisted&&API)loadHealth().then(applyGymRecoveryNote)});
 /* live location. A denied or missing fix keeps the last saved spot, or the Work pin if this phone has never had one. No city is invented. */
 function worldOn(){
   if(planeManual==="on")return true;
