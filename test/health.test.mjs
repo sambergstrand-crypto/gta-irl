@@ -833,4 +833,56 @@ test("gym and Morning Stack cards can say paused, and walks stay unsupported", a
   assert.doesNotMatch(html,/walk/i);
 });
 
+test("Focus wake cutoff follows the scored day, so a later schedule change does not rescore earlier days", () => {
+  const wakeState = (day, time) => L.hFocus(L.hWake(L.hNew(day), day, time), day, "12:00").list.find((x) => x.id === "wake").state;
+
+  assert.equal(L.hCfg().wakeBy, "06:45");
+  assert.equal(L.hWakeBy("2026-12-27"), "06:45");
+  assert.equal(L.hWakeBy("2026-12-28"), "07:45");
+  assert.equal(L.hWakeBy("2026-12-29"), "07:45");
+  assert.equal(L.hWakeBy("2026-12-30"), "07:45");
+  assert.equal(L.hWakeBy("2026-12-31"), "07:45");
+  assert.equal(L.hWakeBy("2027-01-01"), "07:30");
+  assert.equal(L.hWakeBy("2027-01-04"), "06:45");
+  assert.equal(L.hWakeBy("2027-01-05"), "06:45");
+
+  assert.equal(wakeState("2026-12-24", "06:45"), "hit");
+  assert.equal(wakeState("2026-12-24", "06:46"), "missed");
+  assert.equal(wakeState("2026-12-28", "07:45"), "hit");
+  assert.equal(wakeState("2026-12-28", "07:46"), "missed");
+  assert.equal(wakeState("2026-12-28", "07:00"), "hit");
+  assert.equal(wakeState("2026-12-31", "07:40"), "hit");
+  assert.equal(wakeState("2027-01-01", "07:30"), "hit");
+  assert.equal(wakeState("2027-01-01", "07:31"), "missed");
+  assert.equal(wakeState("2027-01-01", "07:00"), "hit");
+  assert.equal(wakeState("2027-01-04", "06:45"), "hit");
+  assert.equal(wakeState("2027-01-04", "07:00"), "missed");
+
+  assert.equal(L.hFocus(L.hNew("2026-12-26"), "2026-12-26", "12:00").list.find((x) => x.id === "wake").state, "off");
+  assert.equal(L.hFocus(L.hNew("2027-01-02"), "2027-01-02", "12:00").list.find((x) => x.id === "wake").state, "off");
+  assert.equal(L.hFocus(L.hNew("2027-01-03"), "2027-01-03", "12:00").list.find((x) => x.id === "wake").state, "off");
+
+  // Pending uses that day's cutoff: still open at the cutoff minute, missed after it.
+  assert.equal(L.hFocus(L.hNew("2026-12-29"), "2026-12-29", "07:45").list.find((x) => x.id === "wake").state, "pending");
+  assert.equal(L.hFocus(L.hNew("2026-12-29"), "2026-12-29", "07:46").list.find((x) => x.id === "wake").state, "missed");
+  assert.equal(L.hFocus(L.hNew("2027-01-04"), "2027-01-04", "06:45").list.find((x) => x.id === "wake").state, "pending");
+  assert.equal(L.hFocus(L.hNew("2027-01-04"), "2027-01-04", "06:46").list.find((x) => x.id === "wake").state, "missed");
+
+  // A Dec 29 07:40 wake still passes when scored on Jan 4 or later. Jan 4 07:00 fails.
+  const dec29 = L.hWake(L.hNew("2027-01-05"), "2026-12-29", "07:40");
+  assert.equal(wakeState("2026-12-29", "07:40"), "hit");
+  assert.equal(L.hFocus(dec29, "2027-01-04", "12:00").by.wake.hit, 1);
+  assert.equal(L.hFocus(dec29, "2026-12-29", "12:00").list.find((x) => x.id === "wake").state, "hit");
+  assert.equal(L.hFocus(L.hWake(L.hNew("2027-01-04"), "2027-01-04", "07:00"), "2027-01-04", "12:00").list.find((x) => x.id === "wake").state, "missed");
+  assert.equal(L.hFocus(L.hWake(L.hNew("2027-01-05"), "2027-01-04", "07:00"), "2027-01-05", "12:00").by.wake.hit, 0);
+
+  assert.deepEqual(L.hWakeWin("2026-12-27"), { from: "06:00", to: "06:15" });
+  assert.deepEqual(L.hWakeWin("2026-12-28"), { from: "07:30", to: "07:45" });
+  assert.deepEqual(L.hWakeWin("2026-12-31"), { from: "07:30", to: "07:45" });
+  assert.deepEqual(L.hWakeWin("2027-01-01"), { from: "07:15", to: "07:30" });
+  assert.deepEqual(L.hWakeWin("2027-01-02"), { from: "06:45", to: "07:00" });
+  assert.deepEqual(L.hWakeWin("2027-01-03"), { from: "06:15", to: "06:30" });
+  assert.deepEqual(L.hWakeWin("2027-01-04"), { from: "06:00", to: "06:15" });
+});
+
 test.after(async () => { await rm(dir, { recursive: true, force: true }); });

@@ -467,7 +467,7 @@ function setDone(i,v){const m=DATA.missions[i];if(!m||m.done===v)return;const wa
   if(API)sendWrite({id:qId(),kind:"done",body:{key:m.key,done:v}})
     .catch(()=>{[m.done,m.overdue,DATA.overdueTasks]=was;if(cardEl&&!lst)showCard(i);renderUI();toast("Could not save")})}
 /* ---- stat detail card: every number shown comes from the same lib result the percent comes from ---- */
-let statSel=null;const hhmm=()=>hZone(Date.now()).time; // routine clocks (wake by 06:45) are Boise, not the phone's zone
+let statSel=null;const hhmm=()=>hZone(Date.now()).time; // routine clocks (wake cutoff is that day's America/Boise time) are Boise, not the phone's zone
 const stam=()=>hStamina(hRollover(HS,day0()),day0(),DATA.missions.filter(m=>m.done).length);
 const dl=d=>(d<0?"-":"+")+hR1(Math.abs(d))+"%";
 function statInfo(n){const s=hRollover(HS,day0()),t=day0();

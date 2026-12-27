@@ -6,14 +6,14 @@ const TZ = "America/Boise"; // same zone the phone hook stamps; day and time are
 const KEEP = 180; // newest calendar days through today, one row per day
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SOURCE = /^[A-Za-z0-9_.:-]{1,32}$/;
-const WAKE_FROM = "06:00", WAKE_TO = "06:15"; // inclusive; outside this, health.json is left alone
+// Inclusive weigh-in window that also stamps Focus wake: that day's scheduled wake through 15 minutes later.
 const num = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const byDay = (a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0;
 
 // POST {day, time, weight_lb, body_fat_pct?, source?}. Shortcut: Bearer HOOK_SECRET. Bot: Bearer BOT_SECRET.
 // A repeat day is replaced (last write wins). body_fat_pct may be null; source defaults to "unknown".
-// 06:00 <= time <= 06:15 also sets that day's Focus wake via hWake, which keeps an earlier wake.
+// A weigh-in inside that day's wake window also sets Focus wake via hWake, which keeps an earlier wake.
 function clean(j, today) {
   if (!j || typeof j !== "object" || Array.isArray(j)) return { error: "bad shape" };
   const k = Object.create(null);
@@ -87,7 +87,8 @@ export default async function handler(req, res) {
   const entries = kept(weightRows(prev).filter((e) => e.day !== entry.day).concat(entry).sort(byDay), today);
   if (!same(prev, { entries })) await putJSON("weight.json", { entries });
   let wakeRecorded = false;
-  if (entry.time >= WAKE_FROM && entry.time <= WAKE_TO) {
+  const win = L.hWakeWin(entry.day);
+  if (entry.time >= win.from && entry.time <= win.to) {
     const raw = await getJSON("health.json");
     let st = raw && typeof raw.level === "number" && Array.isArray(raw.log) ? raw : L.hNew(today);
     const next = L.hWake(st, entry.day, entry.time);

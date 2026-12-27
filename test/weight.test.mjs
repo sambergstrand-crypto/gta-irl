@@ -65,14 +65,14 @@ test.describe("POST and GET /api/weight", { concurrency: false }, () => {
     assert.equal(session.statusCode, 401);
     assert.equal(await getJSON("weight.json"), null);
 
-    const phone = await call({ method: "POST", headers: hook(), body: body(today) });
+    const phone = await call({ method: "POST", headers: hook(), body: body(today, { time: "12:00" }) });
     assert.equal(phone.statusCode, 200);
     assert.equal(phone.json.ok, true);
     assert.equal(phone.json.wakeRecorded, false);
-    assert.deepEqual(phone.json.entry, { day: today, time: "07:30", weight_lb: 187.4, body_fat_pct: null, source: "ios-shortcut" });
+    assert.deepEqual(phone.json.entry, { day: today, time: "12:00", weight_lb: 187.4, body_fat_pct: null, source: "ios-shortcut" });
     assert.deepEqual(keys(phone.json.entry), ENTRY_KEYS);
 
-    const again = await call({ method: "POST", headers: bot(), body: body(today, { weight_lb: 186.2, source: "bot" }) });
+    const again = await call({ method: "POST", headers: bot(), body: body(today, { time: "12:00", weight_lb: 186.2, source: "bot" }) });
     assert.equal(again.statusCode, 200);
     assert.equal(again.json.entry.weight_lb, 186.2);
     assert.equal(again.json.entry.source, "bot");
@@ -177,44 +177,55 @@ test.describe("POST and GET /api/weight", { concurrency: false }, () => {
     assert.equal(saved.entries.some((e) => e.day === "not-a-day"), false);
   });
 
-  test("06:00 through 06:15 records Focus wake and keeps an earlier one; other times do not", async () => {
+  test("that day's wake window records Focus wake and keeps an earlier one; other times do not", async () => {
     const day = today;
+    const win = L.hWakeWin(day);
+    const minus1 = (t) => {
+      const m = +t.slice(0, 2) * 60 + +t.slice(3) - 1;
+      return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+    };
+    const plus1 = (t) => {
+      const m = +t.slice(0, 2) * 60 + +t.slice(3) + 1;
+      return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+    };
     await putJSON("weight.json", null);
     await putJSON("health.json", L.hNew(day));
-    const early = await call({ method: "POST", headers: hook(), body: body(day, { time: "05:59", weight_lb: 187 }) });
+    const early = await call({ method: "POST", headers: hook(), body: body(day, { time: minus1(win.from), weight_lb: 187 }) });
     assert.equal(early.statusCode, 200);
     assert.equal(early.json.wakeRecorded, false);
     assert.equal((await getJSON("health.json")).routine, undefined);
 
-    const open = await call({ method: "POST", headers: hook(), body: body(day, { time: "06:00", weight_lb: 187 }) });
+    const open = await call({ method: "POST", headers: hook(), body: body(day, { time: win.from, weight_lb: 187 }) });
     assert.equal(open.json.wakeRecorded, true);
-    assert.equal((await getJSON("health.json")).routine.days[day].wake, "06:00");
+    assert.equal((await getJSON("health.json")).routine.days[day].wake, win.from);
 
     const withGym = L.hRecord(await getJSON("health.json"), "gym", Date.now(), TZ).st;
     await putJSON("health.json", withGym);
-    const mid = await call({ method: "POST", headers: bot(), body: body(day, { time: "06:15", weight_lb: 186.5 }) });
+    const mid = await call({ method: "POST", headers: bot(), body: body(day, { time: win.to, weight_lb: 186.5 }) });
     assert.equal(mid.json.wakeRecorded, true);
-    assert.equal(mid.json.entry.time, "06:15");
+    assert.equal(mid.json.entry.time, win.to);
     const kept = await getJSON("health.json");
-    assert.equal(kept.routine.days[day].wake, "06:00");
+    assert.equal(kept.routine.days[day].wake, win.from);
     assert.equal(kept.routine.days[day].gym, withGym.routine.days[day].gym);
     assert.equal(kept.log.length, withGym.log.length);
 
     const before = await getJSON("health.json");
-    const late = await call({ method: "POST", headers: hook(), body: body(day, { time: "06:16", weight_lb: 186 }) });
+    const late = await call({ method: "POST", headers: hook(), body: body(day, { time: plus1(win.to), weight_lb: 186 }) });
     assert.equal(late.json.wakeRecorded, false);
     assert.deepEqual(await getJSON("health.json"), before);
 
-    await putJSON("health.json", L.hWake(L.hNew(day), day, "06:12"));
-    const sooner = await call({ method: "POST", headers: hook(), body: body(day, { time: "06:05", weight_lb: 186 }) });
+    const midWin = plus1(win.from);
+    await putJSON("health.json", L.hWake(L.hNew(day), day, plus1(midWin)));
+    const sooner = await call({ method: "POST", headers: hook(), body: body(day, { time: midWin, weight_lb: 186 }) });
     assert.equal(sooner.json.wakeRecorded, true);
-    assert.equal((await getJSON("health.json")).routine.days[day].wake, "06:05");
+    assert.equal((await getJSON("health.json")).routine.days[day].wake, midWin);
 
     const yesterday = L.hAdd(day, -1);
-    await putJSON("health.json", L.hWake(L.hNew(day), yesterday, "06:10"));
+    const yWin = L.hWakeWin(yesterday);
+    await putJSON("health.json", L.hWake(L.hNew(day), yesterday, yWin.from));
     const otherDay = await call({ method: "POST", headers: hook(), body: body(yesterday, { time: "12:00", weight_lb: 188 }) });
     assert.equal(otherDay.json.wakeRecorded, false);
-    assert.equal((await getJSON("health.json")).routine.days[yesterday].wake, "06:10");
+    assert.equal((await getJSON("health.json")).routine.days[yesterday].wake, yWin.from);
     assert.equal((await getJSON("health.json")).routine.days[day], undefined);
   });
 
@@ -250,18 +261,19 @@ test.describe("POST and GET /api/weight", { concurrency: false }, () => {
     assert.deepEqual(vercel.rewrites, [{ source: "/assets/:path*", destination: "/api/session?media=:path*" }, { source: "/api/weight", destination: "/api/health?route=weight" }]);
     await putJSON("weight.json", null);
     await putJSON("health.json", L.hNew(today));
-    const posted = await callHealth({ method: "POST", headers: hook(), url: "/api/health?route=weight", query: { route: "weight" }, body: body(today, { time: "06:10", weight_lb: 187 }) });
+    const stamp = L.hWakeWin(today).from;
+    const posted = await callHealth({ method: "POST", headers: hook(), url: "/api/health?route=weight", query: { route: "weight" }, body: body(today, { time: stamp, weight_lb: 187 }) });
     assert.equal(posted.statusCode, 200);
     assert.equal(posted.json.ok, true);
     assert.equal(posted.json.wakeRecorded, true);
-    assert.equal((await getJSON("health.json")).routine.days[today].wake, "06:10");
+    assert.equal((await getJSON("health.json")).routine.days[today].wake, stamp);
     const listed = await callHealth({ method: "GET", headers: bot(), url: "/api/weight", query: { route: "weight" } });
     assert.equal(listed.statusCode, 200);
     assert.equal(listed.json.entries.at(-1).weight_lb, 187);
     const stillHealth = await callHealth({ method: "GET", headers: bot(), url: `/?day=${today}`, query: { day: today } });
     assert.equal(stillHealth.statusCode, 200);
     assert.equal("entries" in stillHealth.json, false);
-    assert.equal(stillHealth.json.routine.days[today].wake, "06:10");
+    assert.equal(stillHealth.json.routine.days[today].wake, stamp);
   });
 });
 
