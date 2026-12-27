@@ -1,4 +1,4 @@
-// Shared navigation for the full-screen views. Stats keeps its original panel.
+// Shared navigation for the full-screen views.
 let completedView=false, showHud=false;
 function gameHeading(view){
   const toggle=(id,label,active)=>`<button type="button" data-mode="${id}" aria-pressed="${active}">${label}</button>`;
@@ -91,7 +91,6 @@ function themePreference(){
   return themes.includes(v)?v:"night";
 }
 function mapTheme(){
-  if(tab==="stats")return "day";
   const pref=themePreference();
   if(pref!=="auto")return pref;
   const hour=new Date().getHours();

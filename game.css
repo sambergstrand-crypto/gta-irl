@@ -26,8 +26,8 @@
 #ui.game #rail .ri.on{color:var(--aqua);background:#93f5d51a}
 #ui.game #rail .ri.on:before,#ui.game .ri .dm{display:none}
 #ui.game :focus-visible{outline:2px solid var(--aqua);outline-offset:-2px}
-#scr:is([data-view=cash],[data-view=health]):not(.sync-offline) #offline,
-#scr:is([data-view=cash],[data-view=health]) :is(#homeask,#btns,#cluster),
+#scr:is([data-view=cash],[data-view=health],[data-view=stats]):not(.sync-offline) #offline,
+#scr:is([data-view=cash],[data-view=health],[data-view=stats]) :is(#homeask,#btns,#cluster),
 #ui.game[data-t=brief] :is(#cluster,#btns),#ui.game[data-t=map]:not(.expanded) :is(#cluster,#stars){display:none}
 #scr:is([data-view=map],[data-view=brief]) :is(#mapwrap,#world){top:var(--head);background:#242539}
 #scr:is([data-view=map],[data-view=brief]) #mapwrap:after{

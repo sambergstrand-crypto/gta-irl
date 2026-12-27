@@ -434,10 +434,6 @@ function hAct(action,type){const t=day0(),prev=HS,nx=(action==="log"?hLog:hUndo)
   if(!API)return hSaveLocal();
   const op=qId();
   sendWrite({id:op,kind:"health",body:{action,type,day:t,op}}).then(s=>{if(s==="queued")snapSave(store,{health:HS})}).catch(()=>{HS=prev;renderUI();toast("Could not save")})}
-/* glow cards: ring gauge left, condensed title + one light line right; colour via --c */
-function gcard(col,frac,center,title,sub,o={}){
-  return `<div class="gc${o.sm?" sm":""}${o.on?" on":""}${o.tap?" tap":""}" style="--c:${col}" ${o.attr||""}${o.tap?' role="button" tabindex="0"':""}><span class="gr"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="17" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="6"/><circle cx="22" cy="22" r="17" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(0,Math.min(100,frac*100))} 100" transform="rotate(-90 22 22)"/></svg><i>${center}</i></span><span class="gt"><b>${title}</b><em>${sub}</em></span>${o.extra||""}</div>`}
-const GI=(k,c="#fff")=>IC[k](c);
 const td2=ty=>HS.log.some(e=>e.type===ty&&e.day===day0());
 const hAll=()=>{const t=day0(),s=hRollover(HS,t),d=new Date();return{n:hNums(s,t),f:hFocus(s,t,String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"))}};
 /* ---- mission card (anchored to the mission's pin) ---- */
@@ -480,9 +476,7 @@ function statInfo(n){const s=hRollover(HS,day0()),t=day0();
   if(n==="Strength"||n==="Recovery"){const x=(n==="Strength"?hStrengthParts:hRecoveryParts)(s,t);return{frac:x.pct,rows:x.parts.map(p=>[p.label,dl(p.delta)]),hint:n==="Strength"?"Resets every Monday":"Rolling 7 days"}}
   return{frac:bFrac(),rows:[[bLeft()<0?mcash(-bLeft())+" over "+cash(MONEY.weekBudget)+" this week":mcash(bLeft())+" left of "+cash(MONEY.weekBudget)+" this week",""]].concat(MONEY.updated?[["Updated "+ago(MONEY.updated),""]]:[]),hint:""}}
 const STATS_UI=()=>[["Stamina","bolt"],["Focus","eye"],["Strength","dumbbell"],["Recovery","heart"]].concat(MONEY?[["Cash Flow","wallet"]]:[]);
-function statCard(){const e=STATS_UI().find(x=>x[0]===statSel);if(!e)return"";const i=statInfo(statSel);
-  return `<div id="sdet" class="mcard"><div class="mh"><i class="mt">${GI(e[1])}</i><h3>${statSel}</h3></div><div class="sbig">${pct(i.frac)}</div>`+i.rows.map(([a,b])=>`<div class="sr"><span>${a}</span>${b?`<b class="${b[0]==="-"?"n":""}">${b}</b>`:""}</div>`).join("")+(i.hint?`<span class="k">${i.hint}</span>`:"")+`</div>`}
-function hideCard(){statSel=null;const sd=$("#sdet");if(sd)sd.remove();document.querySelectorAll(".gc.sel").forEach(e=>e.classList.remove("sel"));if(cardMk)cardMk.remove();if(cardEl)cardEl.remove();cardMk=cardEl=null}
+function hideCard(){if(cardMk)cardMk.remove();if(cardEl)cardEl.remove();cardMk=cardEl=null}
 /* location card: name, description, distance, then its open missions as compact rows */
 function showLoc(g){
   hideCard();if(!bigMap)return;const ed=!!g.pin,d=ed?(g.pin.desc||""):g.ms.length?DATA.missions[g.ms[0]].note:"",mi=haversineMi(DATA.player,g),dist=mi<0.2?Math.round(mi*5280/50)*50+" ft":mi.toFixed(1)+" mi";
@@ -527,13 +521,9 @@ function layoutCard(){
   c.style.left=(best[0]-pt.x)+"px";c.style.top=(best[1]-pt.y)+"px";
 }
 /* ================= UI ================= */
-function panelBody(){
-  if(tab==="stats"){const pal=["#E8A9C4","#8FE8D2","#9B8CF0"];return `<div class="gl">`+STATS_UI().map(([n,ic],k)=>gcard(pal[k%3],statInfo(n).frac,GI(ic),n.toUpperCase(),pct(statInfo(n).frac),{sm:1,tap:1,attr:`data-stat="${n}"`})).join("")+`</div>`}
-}
 function gamePanel(){
   if(tab==="brief")return `<section id="mission-board" aria-label="Daily missions">${missionBoard()}</section>`;
-  if(tab==="health"||tab==="cash")return `<section id="overview" aria-label="${TITLES[tab]}">${overviewBody(tab)}</section>`;
-  if(tab==="stats")return `<div id="panel" class="glass"><div class="ph"><h2>${TITLES[tab]}</h2></div><div class="pb">${panelBody()}</div></div>${statSel?statCard():""}`;
+  if(tab==="health"||tab==="cash"||tab==="stats")return `<section id="overview" aria-label="${TITLES[tab]}">${overviewBody(tab)}</section>`;
   return "";
 }
 let characterView,characterStart;
@@ -556,7 +546,7 @@ function afterUnlock(){
 }
 function syncCharacter(){
   const visible=tab==="character"&&!locked&&API!==null;
-  mapwrap.inert=tab==="character"||tab==="health"||tab==="cash";
+  mapwrap.inert=tab==="character"||tab==="health"||tab==="cash"||tab==="stats";
   if(!visible){characterView?.abort();characterView=null;return}
   if(characterView){characterView.update?.();return}
   const controller=characterView=new AbortController();
@@ -594,7 +584,7 @@ function renderUI(){
   const note=sameView&&old?.querySelector(".job-note[open]");
   ui.dataset.t=tab;scr.dataset.view=tab;
   ui.classList.toggle("expanded",showHud);
-  ui.classList.toggle("game",tab!=="character"&&tab!=="stats");
+  ui.classList.toggle("game",tab!=="character");
   ui.innerHTML=`${ui.classList.contains("game")?`<header class="game-bar">${gameHeading(tab)}</header>`:""}<nav id="rail" aria-label="Game">${rail}</nav>
    <button id="pill" class="glass">${m.done?"All missions complete":title+(m.due?" · "+m.due:"")}<span class="mi">${curRoute&&t&&lastR&&lastR.tid===t.id?esc(routeText(curRoute,t.name)):(t?"~"+mi+" mi to "+esc(t.name):(m&&m.done?"View history":"View missions"))}</span></button>
    <div id="stars"><div class="sr">${stars}</div>${DATA.overdueTasks?'<div class="sl">OVERDUE</div>':""}</div>
@@ -603,14 +593,12 @@ function renderUI(){
    <div id="loc"><div class="nb">N</div><div><div class="s">${nearestCityStatic(DATA.player.lat,DATA.player.lon)?"Treasure Valley":""}</div><div class="a">${esc(nearestCityStatic(DATA.player.lat,DATA.player.lon))}</div><div class="t">${DATA.weekday} ${DATA.time}</div></div></div>
    <div id="btns">${tab==="map"?themeButton():""}<button id="plane" aria-label="plane view" aria-pressed="false">${BTN_PLANE}</button><button id="recentre" aria-label="recentre">${BTN_ARROW}</button><button id="park" aria-label="find my car">${BTN_CAR}</button></div>
    ${gamePanel()}`;
-  if(tab==="cash"||tab==="health")bindOverview($("#overview"));
+  if($("#overview"))bindOverview($("#overview"));
   if(flow)ui.querySelector('[data-flow="'+flow+'"]')?.click();
   bindGame(ui);
   const panel=ui.querySelector("#mission-board,#overview");
   if(panel&&note&&note.querySelector("p")?.textContent===panel.querySelector(".job-note p")?.textContent)panel.querySelector(".job-note").open=true;
   if(panel)panel.scrollTop=scroll;
-  ui.querySelectorAll("[data-stat]").forEach(e=>{e.classList.toggle("sel",e.dataset.stat===statSel)});
-  ui.querySelectorAll("[data-stat]").forEach(e=>e.onclick=()=>{statSel=statSel===e.dataset.stat?null:e.dataset.stat;renderUI()});
   ui.querySelectorAll(".ri").forEach(e=>e.onclick=()=>selectTab(e.dataset.t));
 
   ui.querySelectorAll("[data-h]").forEach(e=>e.onclick=()=>hAct(e.classList.contains("on")?"undo":"log",e.dataset.h));
@@ -626,9 +614,8 @@ function renderUI(){
   syncCharacter();layoutUI();updateRoute();updateLoc();layoutCard();syncPlane();
 }
 function layoutUI(){
-  const ui=$("#ui"),cl=$("#cluster"),pl=$("#pill"),st=$("#stars"),pn=$("#panel");
+  const pl=$("#pill"),st=$("#stars");
   st.style.top=(pl.offsetTop+pl.offsetHeight+6)+"px";
-  if(pn)pn.style.setProperty("--ptop",Math.max(cl.offsetTop+cl.offsetHeight,st.offsetTop+st.offsetHeight,$("#rail").offsetTop+$("#rail").offsetHeight)+8+"px");
 }
 /* ================= frame / layout ================= */
 function fitFrame(){

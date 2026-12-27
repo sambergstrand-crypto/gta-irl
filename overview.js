@@ -1,5 +1,6 @@
-// Cash and Health share the Character header. Existing app handlers own health writes.
+// Cash, Health and Stats share the Character header. Existing app handlers own health writes.
 function overviewBody(tab){
+  if(tab==="stats")return statsOverview();
   return tab==="cash" ? cashOverview() : healthOverview();
 }
 
@@ -86,6 +87,7 @@ function cashOverview(){
 }
 
 function bindOverview(root){
+  if(tab==="stats")return bindStats(root);
   const fitnessButton=root.querySelector("[data-fitness]");
   if(fitnessButton)fitnessButton.onclick=()=>selectTab("character","fitness");
   const buttons=root.querySelectorAll("[data-flow]");
@@ -145,4 +147,59 @@ function healthOverview(){
       </div>
     </section>
   </div>`;
+}
+
+// The gauge, selector and breakdown all read the same statInfo snapshot.
+function statsOverview(){
+  const colors={bolt:"#ff94be",eye:"#93f5d5",dumbbell:"#c4aaff",heart:"#86d9ff",wallet:"#ffcf82"};
+  const items=STATS_UI().map(([name,icon])=>{
+    const info=statInfo(name);
+    return {name,icon,color:colors[icon],...info};
+  });
+  const current=items.find(item=>item.name===statSel)||items[0];
+  return `<div class="ov-spread stats-spread">
+    <section id="sdet" class="ov-feature stat-detail" style="--tone:${current.color}" aria-live="polite" aria-atomic="true">
+      ${statDetail(current)}
+    </section>
+    <section class="ov-detail stat-list" aria-label="Choose a stat">
+      <div class="ov-pair"><h2>Overview</h2><span>${overviewDate(day0())}</span></div>
+      ${items.map(({name,icon,color,frac})=>`
+        <button type="button" class="stat-choice" data-stat="${name}" aria-pressed="${current.name===name}" aria-controls="sdet" style="--tone:${color}">
+          <span class="stat-icon" aria-hidden="true">${IC[icon]("currentColor")}</span>
+          <span class="stat-name">${name}</span>
+          <b>${pct(frac)}</b>
+          <span class="stat-bar" aria-hidden="true"><i style="width:${clamp01(frac)*100}%"></i></span>
+        </button>`).join("")}
+    </section>
+  </div>`;
+}
+
+function statDetail({name,icon,frac,rows,hint}){
+  return `<div class="stat-meter">
+    <svg class="stat-arc" viewBox="0 0 240 206" fill="none" aria-hidden="true">
+      <defs><path id="stat-path" pathLength="100" d="M46.46 193.54A104 104 0 1 1 193.54 193.54"/></defs>
+      <use href="#stat-path" stroke="#ffffff1f" stroke-width="13" />
+      <use href="#stat-path" stroke="currentColor" stroke-width="13" stroke-dasharray="${clamp01(frac)*100} 100"/>
+      <path d="M56.36 183.64A90 90 0 1 1 183.64 183.64" pathLength="100" stroke="currentColor" stroke-opacity=".65" stroke-width="5" stroke-dasharray=".35 2.15"/>
+    </svg>
+    <div class="stat-readout">${IC[icon]("currentColor")}<strong>${pct(frac)}</strong><h2>${name}</h2></div>
+  </div>
+  <div class="stat-notes">
+    ${hint?`<p>${esc(hint)}</p>`:""}
+    <dl>${rows.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd class="${value.startsWith("-")?"cost":""}">${esc(value)}</dd></div>`).join("")}</dl>
+  </div>`;
+}
+
+function bindStats(root){
+  root.onclick=event=>{
+    const button=event.target.closest("[data-stat]");
+    if(!button)return;
+    statSel=button.dataset.stat;
+    // Routine deadlines can change scores while Stats stays open.
+    const scroll=root.querySelector(".stat-list").scrollTop;
+    root.innerHTML=statsOverview();
+    root.querySelector(".stat-list").scrollTop=scroll;
+    root.scrollTop=0;
+    root.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+  };
 }
