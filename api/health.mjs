@@ -1,6 +1,7 @@
 import { bearerOk, hasSession, originInfo, readBody, send } from "./_lib/core.mjs";
 import { getJSON, putJSON } from "./_lib/store.mjs";
 import weight, { isWeightRequest } from "./_lib/weight.mjs";
+import biometrics from "./_lib/biometrics.mjs";
 import L from "../lib.js"; // shared pure rollover/caps logic (same file the browser runs)
 
 const TZ = "America/Boise"; // same zone the phone hook stamps; a bot day is that calendar
@@ -55,6 +56,7 @@ function countsOf(st) {
 
 export default async function handler(req, res) {
   if (isWeightRequest(req)) return weight(req, res); // /api/weight rewrite; checked before bot auth so HOOK_SECRET still works
+  if (req.query?.route === "biometrics" || new URL(req.url || "/", "http://x").searchParams.get("route") === "biometrics") return biometrics(req, res);
   if (bearer(req)) { // a present Authorization is the bot, right or wrong; it never falls through to the session
     if (!bearerOk(req, process.env.BOT_SECRET)) return send(res, 401, { error: "unauthorized" });
     const today = L.hZone(Date.now(), TZ).day;

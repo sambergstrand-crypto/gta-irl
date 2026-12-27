@@ -99,7 +99,7 @@ async function findCar(){
 const frame=$("#frame"), scr=$("#scr");
 const fq = q.get("frame");
 const isReal = ()=> fq==="0" || (fq!=="1" && (navigator.standalone===true || matchMedia("(display-mode: standalone)").matches || (matchMedia("(pointer: coarse)").matches && !matchMedia("(hover: hover)").matches)));
-const TABS=["map","brief","cash","health","stats"];
+const TABS=["map","character","brief","cash","health","stats"];
 let mode = q.get("mode")==="open"?"open":q.get("mode")==="closed"?"closed":(store.getItem("lifehud.mode")==="open"?"open":"closed");
 let rot = q.get("rot")==="1"||(!q.has("rot")&&store.getItem("lifehud.rot")==="1");
 const shortSide=()=>Math.min(innerWidth,innerHeight);
@@ -279,7 +279,9 @@ function buildMarkers(){
   markers.forEach(m=>m.remove());markers=[];if(!bigMap)return;
   const t=targetPin(),brg=t?bearingTo(DATA.player,t):0;
   const me=document.createElement("div");me.className="me2";
-  me.innerHTML=`<svg viewBox="-22 -22 44 44"><circle r="19" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="14 8"/><circle r="12" fill="${INK2}"/><g transform="rotate(${brg}) scale(1.1)"><path d="M0-6L5 6 0 3-5 6Z" fill="#fff"/></g></svg>`;
+  /* with the 3D Sam the arrow rides the ring (feet cover the middle) */
+  me.innerHTML=`<svg viewBox="-22 -22 44 44"><circle r="19" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="14 8"/>${sam?`<g transform="rotate(${brg}) translate(0 -19)"><circle r="6.500" fill="${INK2}" stroke="#fff" stroke-width="1.500"/><path d="M0-4L3 3 0 1.500-3 3Z" fill="#fff"/></g>`:`<circle r="12" fill="${INK2}"/><g transform="rotate(${brg}) scale(1.1)"><path d="M0-6L5 6 0 3-5 6Z" fill="#fff"/></g>`}</svg>`;
+  if(sam&&sam.attach(me))me.classList.add("sam");
   markers.push(new maplibregl.Marker({element:me,anchor:"center"}).setLngLat([DATA.player.lon,DATA.player.lat]).addTo(bigMap));
   const G=mGroups(),items=livePins().filter(p=>p.type==="Car").map(p=>({p})).concat(G.map(g=>({p:g.oneoff?{id:g.key,type:g.type,name:g.name,lat:g.lat,lon:g.lon}:g.pin,g})));
   lastSig=mSig();
@@ -300,7 +302,9 @@ function buildMarkers(){
   }
   updateRoute();declutter();
 }
-let lastSig="";
+let lastSig="",sam=null;
+function samInit(){if(sam!==null)return;sam=false;import("./sam3d.js").then(m=>m.ready()).then(m=>{sam=m;if(bigMap)buildMarkers();if(tab!=="character"&&q.get("wardrobe")==="1")m.wardrobe()}).catch(()=>{})}
+
 const mSig=()=>JSON.stringify(mGroups().map(g=>[g.key,g.open,g.lat,g.lon,g.name,g.type]));
 function panIntoClear(el){
   const f=$("#frame"),fr=f.getBoundingClientRect(),k=fr.width/f.offsetWidth||1,R=e=>{const r=e.getBoundingClientRect();return{l:(r.left-fr.left)/k,r:(r.right-fr.left)/k,t:(r.top-fr.top)/k,b:(r.bottom-fr.top)/k}};
@@ -321,6 +325,16 @@ function declutter(){
     el.style.setProperty("--dx",dx+"px");
     el.classList.toggle("lab",sel||(a.m._big&&!hide)||(z>=14.5&&!hide));
     el.style.zIndex=a.pr<0?5:3;placed.push(a)}
+  samSpread();
+}
+/* when the player stands on a pin, the 3D Sam steps sideways so the pin stays readable and tappable (ring stays on the true spot) */
+function samSpread(){
+  const me=markers[0],c=sam&&me&&me.getElement().querySelector("canvas.sam3d");if(!c)return;
+  const P=bigMap.project(me.getLngLat()),pins=markers.filter(m=>m._p&&m.getElement().style.display!=="none").map(m=>{const q=bigMap.project(m.getLngLat());return{x:q.x,y:q.y,w:m.getElement().classList.contains("lab")?140:0}});
+  const hit=s=>pins.filter(p=>p.x-15<P.x+s+22&&p.x+15+p.w>P.x+s-22&&p.y-44<P.y&&p.y>P.y-84).length;
+  const W=mapwrap.clientWidth,ok=v=>P.x+v-30>=56&&P.x+v+30<=W-8; // clear of the left rail and the map edge
+  let s=0,best=hit(0);for(const v of [-44,44,-80,80,-116,116])if(ok(v)&&hit(v)<best){best=hit(v);s=v}
+  c.style.left=(-30+s)+"px";
 }
 /* ---- sheet / pin editing ---- */
 function toast(t){let e=$("#toast");if(!e){e=document.createElement("div");e.id="toast";e.className="glass";scr.appendChild(e)}e.textContent=t;e.style.display="block";clearTimeout(e._t);e._t=setTimeout(()=>e.style.display="none",2600)}
@@ -368,6 +382,7 @@ const IC={
  people:c=>`<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.500" fill="${c}"/><path d="M2 20c0-4 3-6.500 7-6.500s7 2.500 7 6.500z" fill="${c}"/><circle cx="17" cy="9" r="2.800" fill="${c}" opacity=".75"/><path d="M16 14c4 0 6 2 6 5h-5c0-2-.5-3.500-1-5z" fill="${c}" opacity=".75"/></svg>`
 };
 const RAIL={
+ character:'<circle cx="12" cy="7" r="4.5"/><path d="M3 21v-2c0-4 4-6 9-6s9 2 9 6v2z"/>',
  map:'<path d="M12 2L21 22 12 17 3 22Z"/>',
  brief:'<path d="M3 5L11 7.500V21L3 18ZM13 7.500L21 5V18L13 21Z"/>',
  cash:'<path fill-rule="evenodd" d="M8 3H16L14 7C19 9 21 14 20 18 19 21 5 21 4 18 3 14 5 9 10 7ZM12 11.500m-3 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z"/>',
@@ -529,26 +544,56 @@ function panelBody(){
   return `<div class="big"><div class="bigr">${ringSave()}SAVINGS<b>${cash(DATA.savings)}</b>of ${cash(DATA.savingsGoal)}</div><div class="bigr">${ringCash()}CASH<b>${cash(DATA.cash)}</b>of ${cash(DATA.cashGoal)} goal</div></div>`+
   DATA.transactions.map(([a,b])=>`<div class="tx"><span>${a}</span><span class="${b[0]==="+"?"pos":""}">${b}</span></div>`).join("");
 }
-const TITLES={brief:"MISSIONS",cash:"CASH",health:"HEALTH",stats:"STATS"};
+let characterView;
+function selectTab(next){
+  hideCard();tab=next;renderUI();
+  $("#rail .on")?.focus({preventScroll:true});
+}
+function syncCharacter(){
+  const visible=tab==="character"&&!locked&&API!==null;
+  mapwrap.inert=tab==="character";
+  if(!visible){characterView?.abort();characterView=null;return}
+  if(characterView){characterView.update?.();return}
+  const controller=characterView=new AbortController();
+  const host=document.createElement("div");
+  host.id="character";host.textContent="Loading character…";scr.appendChild(host);
+  controller.signal.addEventListener("abort",()=>host.remove(),{once:true});
+  import("./character.js").then(({mountCharacter})=>{
+    if(controller.signal.aborted)return;
+    controller.update=mountCharacter(host,{
+      signal:controller.signal,
+      day:day0, api:()=>API,
+      training:()=>hNums(hRollover(HS,day0()),day0()),
+      openHealth:()=>selectTab("health"), exit:()=>selectTab("map"),
+      onWear:()=>sam&&sam.refreshPortrait(),
+      onLock:()=>showLock(true)
+    });
+  }).catch(()=>{
+    if(controller.signal.aborted)return;
+    host.innerHTML='<button type="button">Reload character</button>';
+    host.firstChild.onclick=()=>location.reload();
+  });
+}
+const TITLES={character:"Character",brief:"MISSIONS",cash:"CASH",health:"HEALTH",stats:"STATS"};
 function renderUI(){
   if(bigMap&&mSig()!==lastSig)buildMarkers();
   const m=curM(),t=targetPin(),mi=t?haversineMi(DATA.player,t).toFixed(1):"0.0";
   const title=m.hl?m.title.replace(m.hl,`<b>${m.hl}</b>`):m.title;
   let stars="";for(let i=0;i<5;i++)stars+=star(i<DATA.overdueTasks);
-  const rail=TABS.map(k=>`<div class="ri ${k===tab?"on":""}" data-t="${k}" title="${k}"><svg viewBox="0 0 24 24">${RAIL[k]}</svg>${RAIL_DM[k]&&k!==tab?'<span class="dm"></span>':""}</div>`).join("");
+  const rail=TABS.map(k=>`<button class="ri ${k===tab?"on":""}" data-t="${k}" title="${k}" aria-label="${k==="brief"?"Missions":k[0].toUpperCase()+k.slice(1)}" ${k===tab?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true">${RAIL[k]}</svg>${RAIL_DM[k]&&k!==tab?'<span class="dm"></span>':""}</button>`).join("");
   let ui=$("#ui");if(!ui){ui=document.createElement("div");ui.id="ui";scr.appendChild(ui)}
   ui.dataset.t=tab;
-  ui.innerHTML=`<div id="rail">${rail}</div>
+  ui.innerHTML=`<nav id="rail" aria-label="Game">${rail}</nav>
    <div id="pill" class="glass">${title} before ${m.due}<span class="mi">${curRoute&&t&&lastR&&lastR.tid===t.id?esc(routeText(curRoute,t.name)):(t?"~"+mi+" mi to "+esc(t.name):(m&&m.done?"Done":""))}</span></div>
    <div id="stars"><div class="sr">${stars}</div>${DATA.overdueTasks?'<div class="sl">OVERDUE</div>':""}</div>
    <div id="cluster">${barRow("heart",PAL3[0],hNums(hRollover(HS,day0()),day0()).healthPct,{w:70,mid:4,lv:"LV "+HS.level})}${barRow("bolt",PAL3[1],stam().pct/100,{w:110})}${barRow("eye",PAL3[2],hAll().f.focusPct,{w:84})}
     <div class="rings"><div class="rg">${ringSave()}<span>${MONEY?mcash(MONEY.netWorth):cash(DATA.savings)}</span></div><div class="rg">${ringCash()}<span${MONEY&&bLeft()<0?' class="neg"':""}>${MONEY?mcash(bLeft()):cash(DATA.cash)}</span></div></div></div>
    <div id="loc"><div class="nb">N</div><div><div class="s">${nearestCityStatic(DATA.player.lat,DATA.player.lon)?"Treasure Valley":""}</div><div class="a">${esc(nearestCityStatic(DATA.player.lat,DATA.player.lon))}</div><div class="t">${DATA.weekday} ${DATA.time}</div></div></div>
    <div id="btns"><button id="plane" aria-label="plane view" aria-pressed="false">${BTN_PLANE}</button><button id="recentre" aria-label="recentre">${BTN_ARROW}</button><button id="park" aria-label="find my car">${BTN_CAR}</button></div>
-   ${tab==="map"?"":`<div id="panel" class="glass"><div class="ph"><h2>${TITLES[tab]}</h2></div><div class="pb">${panelBody()}</div></div>`}${tab==="stats"&&statSel?statCard():""}`;
+   ${tab==="map"||tab==="character"?"":`<div id="panel" class="glass"><div class="ph"><h2>${TITLES[tab]}</h2></div><div class="pb">${panelBody()}</div></div>`}${tab==="stats"&&statSel?statCard():""}`;
   ui.querySelectorAll("[data-stat]").forEach(e=>{e.classList.toggle("sel",e.dataset.stat===statSel)});
   ui.querySelectorAll("[data-stat]").forEach(e=>e.onclick=()=>{statSel=statSel===e.dataset.stat?null:e.dataset.stat;renderUI()});
-  ui.querySelectorAll(".ri").forEach(e=>e.onclick=()=>{hideCard();tab=e.dataset.t;renderUI()});
+  ui.querySelectorAll(".ri").forEach(e=>e.onclick=()=>selectTab(e.dataset.t));
   ui.querySelectorAll(".m").forEach(e=>e.onclick=()=>{tab="map";renderUI();showCard(+e.dataset.i)});
   ui.querySelectorAll("[data-h]").forEach(e=>e.onclick=()=>hAct(e.classList.contains("on")?"undo":"log",e.dataset.h));
   ui.querySelectorAll("[data-u]").forEach(e=>e.onclick=ev=>{ev.stopPropagation();hAct("undo",e.dataset.u)});
@@ -560,7 +605,7 @@ function renderUI(){
   $("#recentre").onclick=()=>{userMoved=false;fitPts(curRoute?curRoute.coords:[[DATA.player.lon,DATA.player.lat]],{animate:1})};
   $("#park").onclick=findCar;
   $("#plane").onclick=()=>{planeManual=worldOn()?"off":"on";syncPlane()};
-  layoutUI();updateRoute();updateLoc();layoutCard();syncPlane();
+  syncCharacter();layoutUI();updateRoute();updateLoc();layoutCard();syncPlane();
 }
 function layoutUI(){
   const ui=$("#ui"),cl=$("#cluster"),pl=$("#pill"),st=$("#stars"),pn=$("#panel");
@@ -613,7 +658,7 @@ render();createMap();
 const SETUP=(/[#&]setup=([\w-]+)/.exec(location.hash)||[])[1]||"";if(SETUP)try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}
 async function apiPost(path,body){const r=await fetch("api/"+path,{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify(body||{})});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"failed");return j}
-function showLock(registered){locked=true;let L=document.getElementById("lock");if(L)L.remove();
+function showLock(registered){locked=true;syncCharacter();let L=document.getElementById("lock");if(L)L.remove();
   L=document.createElement("div");L.id="lock";L.className="glass";
   L.innerHTML='<h2>GTA:IRL</h2><p id="lockmsg"></p><button id="lockgo" class="lockbtn"></button><input id="lockcode" type="password" autocomplete="off" placeholder="Setup code"><button id="lockset" class="lockbtn alt">Set up this device</button><button id="lockadd" class="locklink">Add another device</button>';
   document.body.appendChild(L);
@@ -622,7 +667,7 @@ function showLock(registered){locked=true;let L=document.getElementById("lock");
   go.textContent="Unlock";go.style.display=registered?"":"none";
   const showSetup=v=>{code.style.display=set.style.display=v?"":"none"};showSetup(!registered||!!SETUP);add.style.display=registered&&!SETUP?"":"none";if(SETUP)code.value=SETUP;
   add.onclick=()=>{showSetup(true);add.style.display="none"};
-  const done=()=>{L.remove();locked=false;loadMissions()};
+  const done=()=>{L.remove();locked=false;samInit();syncCharacter();loadMissions()};
   const login=async()=>{const o=await apiPost("passkey/login-options");
     const resp=await SimpleWebAuthnBrowser.startAuthentication({optionsJSON:o});await apiPost("passkey/login-verify",{response:resp});done()};
   go.onclick=async()=>{msg("");try{await login()}catch(e){msg("Could not unlock")}};
@@ -665,7 +710,7 @@ async function loadMissions(){if(API===null||locked)return;if(typeof navigator!=
   if(JSON.stringify(l)===JSON.stringify(DATA.missions))return;
   DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap)updateRoute()}catch(e){const s=!gotNet&&snapLoad(store);if(s&&Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length;selM=Math.min(selM,s.missions.length-1);renderUI()}if(API)markOffline()}}
 /* poll at most hourly and only while visible; refresh on becoming visible after 10+ minutes */
-initGate();setInterval(()=>{if(document.visibilityState==="visible")loadMissions()},3600000);
+initGate().then(()=>{if(!locked)samInit();syncCharacter()});setInterval(()=>{if(document.visibilityState==="visible")loadMissions()},3600000);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(Date.now()-lastLoad>600000)loadMissions()});
 /* live location. A denied or missing fix keeps the last saved spot, or the Work pin if this phone has never had one. No city is invented. */
 function worldOn(){

@@ -1,0 +1,186 @@
+/* The game rail and the two character views share a single header. */
+#rail button.ri{border:0;appearance:none}
+#rail button.ri:not(.on){background:transparent}
+#scr{--bar-h:54px}
+#scr:has(>#character)>:is(#sheet,#homeask,#offline),
+#ui[data-t=character]>:not(#rail){display:none!important}
+#ui[data-t=character]{container-type:inline-size}
+#ui[data-t=character] #rail{
+  inset:var(--sat) var(--sar) auto auto;width:auto;height:var(--bar-h);border-radius:0;
+  padding-right:2cqw;gap:clamp(0px,1cqw,9px);flex-direction:row
+}
+#ui[data-t=character] #rail .ri{width:clamp(24px,7.6cqw,41px);height:38px;border-radius:10px;color:#bebcc9}
+#ui[data-t=character] #rail .ri svg{width:clamp(15px,4cqw,20px);height:20px}
+#ui[data-t=character] #rail .ri.on{color:#93f5d5;background:#93f5d51a}
+#ui[data-t=character] #rail .ri.on:before{display:none}
+#character{
+  position:absolute;inset:0;z-index:4;display:grid;place-items:center;
+  background:#14141d;container:player / size
+}
+#character>button{background:#93f5d5;padding:12px;border:0;border-radius:12px}
+.character-switch{
+  position:absolute;top:var(--sat);left:calc(var(--sal) + 3cqw);height:var(--bar-h);
+  display:flex;gap:clamp(10px,3cqw,24px)
+}
+.character-switch button{
+  font:italic 900 clamp(13px,4cqw,24px)/1 "Avenir Next Condensed","Arial Narrow",system-ui,sans-serif;
+  letter-spacing:-.35px;text-transform:uppercase;cursor:pointer;border:none;position:relative;
+  background:none;color:#aba8b9;touch-action:manipulation
+}
+.character-switch [aria-pressed=true]{color:white}
+.character-switch [aria-pressed=true]:after{content:"";position:absolute;inset:auto 1px 0;height:3px;background:#93f5d5;transform:skewX(-25deg)}
+#character .wd{
+  top:calc(var(--bar-h) + var(--sat));grid-template-areas:"actor" "detail";grid-template-columns:minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) auto;padding-inline:var(--sal) var(--sar)
+}
+#character .wd-stage{grid-area:actor;position:relative;inset:auto;min-width:0}
+#character .wd-stage:after{background:linear-gradient(90deg,#170d1d55,transparent 25% 75%,#170d1d55),linear-gradient(transparent 85%,#16152288)}
+/* The extended street and animated frame share the same camera height. */
+#character .wd-stage{container:scene / size}
+#character .wd-scene canvas{flex:none;max-width:none}
+@container scene (aspect-ratio > 1/1){
+  #character .wd-scene{background:50% 10%/100% 103.6% url("assets/wardrobe/wide.webp")}
+  #character .wd-scene:before{inset:0 auto;width:103.6cqh;mask-image:linear-gradient(90deg,transparent,#000 14% 86%,transparent)}
+}
+/* Zoom the street and the person together, keeping the controls stationary. */
+#character .wd-scene{transform-origin:50% 4%}
+#character .wd-closeup canvas{transform:none}
+#character .wd-closeup .wd-scene{transform:scale(1.95)}
+@media(prefers-reduced-motion:no-preference){
+  #character .wd-scene{transition:transform .52s cubic-bezier(.22,.65,.15,1)}
+}
+#character .wd-stage button{padding:0;width:40px;min-height:40px;min-width:40px}
+#character .wd-stage [data-act=samples]{width:auto;padding-inline:15px}
+#character[data-view=wardrobe] .wd-custom .wd-stage{grid-area:1/1/-1/-1}
+#character[data-view=wardrobe] .fitness,
+#character[data-view=fitness] :is(.wd-panel,[data-act=prev],[data-act=next],[data-act=samples]){display:none}
+
+/* Portrait has a single filmstrip. Landscape has room for the whole rack. */
+#character .wd-panel{
+  grid-area:detail;position:relative;inset:auto;min-width:0;min-height:0;width:auto;display:grid;
+  grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:clamp(10px,1.7cqh,16px);
+  padding:clamp(12px,2cqh,18px) clamp(12px,3.2cqw,24px) calc(clamp(12px,2cqh,18px) + var(--sab));
+  background:linear-gradient(145deg,#29212e,#181823 65%);border-color:var(--edge)
+}
+#character .wd-title{min-width:0}
+#character .wd-title h2{font-size:clamp(20px,5.8cqw,36px);white-space:nowrap}
+#character .wd-title p{line-height:1.25;font-size:clamp(11px,2.55cqw,14px);margin:4px 0 0;white-space:nowrap}
+#character .wd-title>span{display:none}
+#character .wd-panel nav{margin:0;gap:0;border:0}
+#character .wd-panel nav button{
+  min-height:39px;border:0;border-radius:9px;padding:0 clamp(6px,1.75cqw,14px);
+  font-size:clamp(12px,3cqw,16px);font-weight:650
+}
+#character .wd-panel nav [aria-pressed=true]{background:#93f5d518;color:var(--mint)}
+#character .wd-items,#character .wd-actions{grid-column:1/-1;margin:0}
+#character .wd-items{
+  position:relative;display:flex;gap:clamp(8px,2cqw,14px);overflow:auto;scrollbar-width:none;
+  flex-wrap:nowrap;scroll-snap-type:x proximity;overscroll-behavior:contain
+}
+#character .wd-items::-webkit-scrollbar{display:none}
+#character .wd-items button{
+  flex:1 0 max(90px,21.5%);height:clamp(82px,15.5cqh,155px);border-radius:12px;
+  font-size:clamp(12px,2.8cqw,15px);font-weight:650;scroll-snap-align:center;border-color:#ffffff19
+}
+#character .wd-items button[aria-pressed=true]{border-color:var(--mint)}
+#character .wd-items button:focus-visible{outline-offset:-4px}
+#character .wd-items span{background:linear-gradient(transparent,#0c0b15ec 85%);padding:29px 0 7px}
+#character .wd-items svg{width:19px;height:19px;top:6px;left:6px;box-shadow:0 2px 6px #16132244}
+#character .wd-items .cut0{top:0;left:0;width:100%;height:100%;object-fit:cover;object-position:50% 1%;transform:none}
+#character .wd-items .cut1{top:38%;width:160%;transform:translate(-50%,-29%)}
+#character .wd-actions{gap:10px}
+#character .wd-actions button{min-height:clamp(43px,7cqh,52px);border-radius:12px;font-size:clamp(14px,3.1cqw,16px)}
+#character .wd-actions button:first-child{flex:.66}
+#character .wd-actions button:last-child{justify-content:center}
+#character .wd-msg{bottom:auto;top:10%;pointer-events:none}
+@container player (max-width:445px){
+  #character .wd-title p{display:none}
+  #character .wd-title h2{font-size:clamp(17px,5.1cqw,22px)}
+  #character .wd-panel{column-gap:4px}
+  #character .wd-panel nav button{padding:0 1.4cqw}
+}
+
+/* Fitness keeps the same character in frame while the selected reading changes. */
+#character[data-view=fitness] .wd{grid-template-areas:"actor detail";grid-template-columns:52% 48%;grid-template-rows:minmax(0,1fr)}
+#character[data-view=fitness] .wd-stage [data-act=motion],
+#character[data-view=fitness] .wd-stage [data-act=zoom],
+#character .wd-custom .wd-stage [data-act=motion]{bottom:calc(14px + var(--sab))}
+.fitness{
+  grid-area:detail;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  background:linear-gradient(155deg,#2e2636,#191b29 47%,#12141f);
+  border-left:1px solid var(--edge);display:flex;flex-direction:column;
+  padding:clamp(10px,2.3cqh,22px) clamp(10px,3cqw,22px) calc(12px + var(--sab));gap:clamp(6px,1.6cqh,16px);
+  font:600 14px/1.18 system-ui,sans-serif;font-variant-numeric:tabular-nums
+}
+.fitness>*{flex:none}
+.wd .fitness button{background:transparent;min-height:34px;gap:7px;padding:0;border-radius:9px}
+.fitness header,.bio-feature,.periods,.bio-dates{display:flex;align-items:center;justify-content:space-between}
+.wd .fitness header button{width:36px;color:#e6dbe6;background:#ffffff0e}
+.wd .fitness svg{width:18px;height:18px;flex:none}
+.bio-summary{color:var(--accent)}
+.bio-state{color:#d2c9d8;font-size:12px;font-weight:550}
+.bio-feature{gap:3px;font-size:clamp(14px,3.1cqw,18px)}
+.bio-feature b{font-size:clamp(22px,6cqw,38px);letter-spacing:-.7px;white-space:nowrap;font-weight:800}
+.wd .fitness b small{color:inherit;opacity:.8;margin-left:2px;letter-spacing:0;font-weight:600}
+.wd .fitness .bio-chart,.bio-empty{width:100%;height:clamp(55px,13cqh,160px);stroke:none;display:block;margin:4px 0}
+.bio-dates{font-size:11px;color:#c0becf;margin-bottom:12px}
+.bio-empty{display:grid;place-items:center;text-align:center;font-size:12px;color:var(--mute)}
+.periods{padding:2px;background:#0a09145e;border-radius:10px}
+.wd .periods button{flex:1;font-size:13px;color:#cbc9d6}
+.wd .periods [aria-pressed=true]{background:#ffffff1f;color:white}
+.bio-list{display:grid;flex:1 0 auto}
+.wd .bio-list button{min-height:40px;padding:0 7px;color:#dad9e5;font-size:clamp(13px,2.8cqw,16px)}
+.bio-list svg{color:var(--accent)}
+.bio-list span{text-align:left}
+.bio-list span small{display:block}
+.bio-list b{margin-left:auto;color:white;white-space:nowrap}
+.wd .bio-list [aria-pressed=true]{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.bio-list [aria-pressed=true] b,.bio-list [aria-pressed=true] span{color:var(--accent)}
+.wd .fitness .bio-training{justify-content:space-between;flex-wrap:wrap;gap:2px 6px;border-top:1px solid var(--edge);border-radius:0;padding-top:9px}
+.bio-training span{display:flex;align-items:center}
+.wd .fitness .bio-training svg{width:14px;color:var(--mint)}
+.wd .fitness .bio-sample{font-size:11px;width:auto;padding:0 8px;color:#efdfef}
+@container player (max-width:430px){
+  #character[data-view=fitness] .wd{grid-template-columns:minmax(0,1fr) max(166px,49%)}
+  .fitness{padding-inline:7px}
+  .wd .bio-list button{padding-inline:3px;gap:4px;font-size:12px}
+  .bio-feature{font-size:12px}
+  .bio-feature b{font-size:19px}
+  .wd .fitness b small{font-size:10px}
+}
+@container player (min-aspect-ratio:1/1){
+  #character .wd{grid-template-areas:"actor detail";grid-template-columns:49% 51%;grid-template-rows:minmax(0,1fr)}
+  #character .wd-stage [data-act=motion],#character .wd-stage [data-act=zoom]{bottom:calc(14px + var(--sab))}
+  #character .wd-panel{
+    padding:clamp(13px,2.5cqw,34px);padding-bottom:calc(clamp(13px,2.5cqw,34px) + var(--sab));
+    grid-template-columns:100%;grid-template-rows:auto auto minmax(0,1fr) auto;gap:clamp(9px,2.6cqh,24px);
+    justify-content:normal;overflow:visible
+  }
+  #character .wd-title h2{font-size:clamp(27px,4cqw,58px)}
+  #character .wd-title>span{display:block;font:700 13px system-ui;letter-spacing:1px;border:0;color:#cac4d5;padding:0}
+  #character .wd-panel nav{border-bottom:1px solid var(--edge)}
+  #character .wd-panel nav button{padding:0 3px;min-height:42px;border-radius:0;border-bottom:3px solid transparent;font-size:clamp(14px,1.8cqw,18px)}
+  #character .wd-panel nav [aria-pressed=true]{background:none;border-color:var(--mint)}
+  #character .wd-items{
+    align-self:stretch;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(7px,1.1cqw,16px);
+    grid-auto-rows:minmax(82px,1fr);scroll-snap-type:none;align-content:start
+  }
+  #character .wd-items:not(.wd-rack){grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(85px,70%);align-content:center}
+  #character .wd-items button{height:100%;font-size:clamp(11px,1.4cqw,15px)}
+  #character .wd-items .cut1{height:100%;width:100%;transform:scale(2.03);top:0;left:0;object-position:50% 29%;transform-origin:50% 29%}
+  #character .wd-actions button{min-height:clamp(42px,8cqh,56px)}
+  #character[data-view=fitness] .wd{grid-template-columns:45% 55%}
+  .fitness{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto;gap:10px 18px;padding:18px 18px calc(18px + var(--sab))}
+  .fitness header,.wd .fitness .bio-training{grid-column:1/-1}
+  .bio-summary{align-self:center}
+  .bio-list{grid-column:2;grid-row:2}
+  .wd .bio-list button{font-size:14px;min-height:36px}
+  .wd .fitness .bio-chart,.bio-empty{height:clamp(70px,19cqh,168px)}
+}
+@container player (min-aspect-ratio:1/1) and (max-width:790px){
+  #character .wd{grid-template-columns:44% 56%}
+  #character[data-view=fitness] .wd{grid-template-columns:40% 60%}
+  .fitness{padding:10px 10px calc(10px + var(--sab));gap:7px 9px}
+  .wd .bio-list button{font-size:12px;padding-inline:4px}
+  #character .wd-items svg{width:16px;height:16px;top:3px;left:3px}
+}

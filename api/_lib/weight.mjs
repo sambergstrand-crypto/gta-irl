@@ -38,7 +38,7 @@ function clean(j, today) {
   }
   return { value: { day, time, weight_lb: k.weight_lb, body_fat_pct, source } };
 }
-function rows(raw) {
+export function weightRows(raw) {
   const list = raw && typeof raw === "object" && !Array.isArray(raw) && Array.isArray(raw.entries) ? raw.entries : [];
   const m = new Map();
   for (const e of list) {
@@ -73,7 +73,7 @@ export default async function handler(req, res) {
   const today = L.hZone(Date.now(), TZ).day;
   if (req.method === "GET") {
     if (!bearerOk(req, process.env.BOT_SECRET)) return send(res, 401, { error: "unauthorized" });
-    return send(res, 200, { entries: kept(rows(await getJSON("weight.json")), today) });
+    return send(res, 200, { entries: kept(weightRows(await getJSON("weight.json")), today) });
   }
   if (req.method !== "POST") return send(res, 405, { error: "method" });
   if (!postOk(req)) return send(res, 401, { error: "unauthorized" });
@@ -84,7 +84,7 @@ export default async function handler(req, res) {
   if (c.error) return send(res, 400, { error: c.error });
   const entry = c.value;
   const prev = await getJSON("weight.json");
-  const entries = kept(rows(prev).filter((e) => e.day !== entry.day).concat(entry).sort(byDay), today);
+  const entries = kept(weightRows(prev).filter((e) => e.day !== entry.day).concat(entry).sort(byDay), today);
   if (!same(prev, { entries })) await putJSON("weight.json", { entries });
   let wakeRecorded = false;
   if (entry.time >= WAKE_FROM && entry.time <= WAKE_TO) {
