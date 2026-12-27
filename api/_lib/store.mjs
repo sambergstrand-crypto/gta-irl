@@ -1,12 +1,15 @@
 // Storage: private Vercel Blob (never publicly fetchable). Local-only fallback: files in ./.data,
 // used only when not running on Vercel and no Blob token is set.
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { put, get, del } from "@vercel/blob";
+import { put, get, del, BlobPreconditionFailedError } from "@vercel/blob";
 
 const local = !process.env.VERCEL && !process.env.BLOB_READ_WRITE_TOKEN;
 const dir = process.env.LIFEHUD_DATA_DIR || path.join(process.cwd(), ".data");
 const f = (n) => path.join(dir, n.replace(/[^\w.-]/g, "_"));
+const etagOf = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function getJSON(name) {
   if (local) { try { return JSON.parse(await fs.readFile(f(name), "utf8")); } catch { return null; } }
@@ -21,4 +24,62 @@ export async function putJSON(name, obj) {
 export async function delJSON(name) {
   if (local) return fs.rm(f(name), { force: true });
   try { await del(name); } catch {}
+}
+
+// Compare-and-swap helpers for single-use Oura refresh tokens. Existing putJSON stays last-write-wins.
+export async function getJSONMeta(name) {
+  if (local) {
+    try {
+      const buf = await fs.readFile(f(name));
+      return { value: JSON.parse(buf.toString("utf8")), etag: etagOf(buf) };
+    } catch {
+      return { value: null, etag: null };
+    }
+  }
+  const r = await get(name, { access: "private", useCache: false });
+  if (!r || r.statusCode !== 200) return { value: null, etag: null };
+  const text = await new Response(r.stream).text();
+  return { value: JSON.parse(text), etag: r.blob?.etag || null };
+}
+
+async function withLocalLock(name, fn) {
+  await fs.mkdir(dir, { recursive: true });
+  const lock = f(name) + ".lock";
+  for (let i = 0; i < 80; i++) {
+    try {
+      const h = await fs.open(lock, "wx");
+      try { return await fn(); }
+      finally { await h.close(); await fs.rm(lock, { force: true }); }
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      await sleep(10);
+    }
+  }
+  throw new Error("lock timeout");
+}
+
+export async function putJSONCas(name, obj, etag) {
+  const body = JSON.stringify(obj);
+  if (local) {
+    return withLocalLock(name, async () => {
+      let cur = null;
+      try { cur = etagOf(await fs.readFile(f(name))); } catch { cur = null; }
+      if (etag == null) {
+        if (cur != null) return { ok: false };
+      } else if (cur !== etag) return { ok: false };
+      await fs.writeFile(f(name), body);
+      return { ok: true, etag: etagOf(Buffer.from(body)) };
+    });
+  }
+  try {
+    const opts = { access: "private", addRandomSuffix: false, contentType: "application/json" };
+    if (etag) opts.ifMatch = etag;
+    else opts.allowOverwrite = false;
+    const r = await put(name, body, opts);
+    return { ok: true, etag: r.etag };
+  } catch (e) {
+    if (e instanceof BlobPreconditionFailedError || e?.name === "BlobPreconditionFailedError") return { ok: false };
+    if (!etag && /already exists|overwrite/i.test(String(e?.message || e))) return { ok: false };
+    throw e;
+  }
 }

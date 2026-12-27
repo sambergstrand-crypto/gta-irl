@@ -2,6 +2,7 @@ import { bearerOk, hasSession, originInfo, readBody, send } from "./_lib/core.mj
 import { getJSON, putJSON } from "./_lib/store.mjs";
 import weight, { isWeightRequest } from "./_lib/weight.mjs";
 import biometrics from "./_lib/biometrics.mjs";
+import ouraRoute, { isOuraRequest, maybeSyncOura, mergeBotOura, ouraConfigured } from "./_lib/oura.mjs";
 import L from "../lib.js"; // shared pure rollover/caps logic (same file the browser runs)
 
 const TZ = "America/Boise"; // same zone the phone hook stamps; a bot day is that calendar
@@ -20,6 +21,7 @@ const bearer = (req) => req.headers.authorization || "";
 // protein stays this daily log (135–150 g). The phone stack event writes creatine only.
 // vacation is an inclusive America/Boise date range stored on health state. Gym slots and Morning Stack pause inside it.
 // {"oura":{updated, days:[...], weight?}} replaces the stored ring snapshot. {"oura":null} clears it. logs and vacation stay put.
+// After Oura token cutover, a bot oura POST still updates weight, but older days do not replace a fresher direct sync.
 const WAKE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const scoreOk = (v) => v == null || (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100);
@@ -105,6 +107,7 @@ function countsOf(st) {
 export default async function handler(req, res) {
   if (isWeightRequest(req)) return weight(req, res); // /api/weight rewrite; checked before bot auth so HOOK_SECRET still works
   if (req.query?.route === "biometrics" || new URL(req.url || "/", "http://x").searchParams.get("route") === "biometrics") return biometrics(req, res);
+  if (isOuraRequest(req)) return ouraRoute(req, res);
   if (bearer(req)) { // a present Authorization is the bot, right or wrong; it never falls through to the session
     if (!bearerOk(req, process.env.BOT_SECRET)) return send(res, 401, { error: "unauthorized" });
     const today = L.hZone(Date.now(), TZ).day;
@@ -136,6 +139,7 @@ export default async function handler(req, res) {
       const c = cleanOura(j.oura);
       if (c.error) return send(res, 400, { error: c.error });
       if (c.value == null) { if (st.oura) { st = { ...st }; delete st.oura; } }
+      else if (await ouraConfigured()) st = { ...st, oura: mergeBotOura(st.oura, c.value) };
       else st = { ...st, oura: c.value };
     }
     const iso = new Date().toISOString(), rows = collapse(logs), counts = [], wakes = [];
@@ -163,6 +167,7 @@ export default async function handler(req, res) {
   if (req.method === "GET") { // owner only. ?day= is accepted only when it is the America/Boise day; a later device day does not roll the week.
     if (!hasSession(req)) return send(res, 401, { error: "locked" });
     const today = L.hToday(req.query?.day || new URL(req.url || "/", "http://x").searchParams.get("day"));
+    await maybeSyncOura();
     const raw = await getJSON("health.json"), st = L.hRollover(raw, today); if (!same(raw, st)) await putJSON("health.json", st);
     return send(res, 200, await withScale(st, today));
   }

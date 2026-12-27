@@ -10,7 +10,7 @@ The app shows built-in sample data (names, missions and balances are placeholder
 - [MapLibre GL](https://maplibre.org/) with a custom flat map style (`map-style.js`) and vector-tile helpers (vendored in `vendor/`)
 - Vercel serverless functions in `api/` (missions, money, health, car, pins, routing proxy, passkey login)
 - WebAuthn passkeys via `@simplewebauthn`, Vercel Blob for storage
-- Environment variables (set in your own deployment, never committed): `BLOB_READ_WRITE_TOKEN`, `BOT_SECRET`, `HOOK_SECRET`
+- Environment variables (set in your own deployment, never committed): `BLOB_READ_WRITE_TOKEN`, `BOT_SECRET`, `HOOK_SECRET`, `SESSION_SECRET`. Direct Oura sync also needs `OURA_CLIENT_ID` and `OURA_CLIENT_SECRET`. Optional: `OURA_TOKEN_KEY` encrypts the stored refresh token at rest (falls back to `BOT_SECRET`).
 
 ## Live
 

@@ -1,0 +1,417 @@
+// Direct Oura sync: derivation, cache, token rotation, bot-only auth, weight, pre-cutover fallback.
+// Run: node --test test/oura-sync.test.mjs
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import L from "../lib.js";
+
+const dir = await mkdtemp(path.join(tmpdir(), "lh-oura-"));
+process.env.LIFEHUD_DATA_DIR = dir;
+delete process.env.VERCEL;
+delete process.env.BLOB_READ_WRITE_TOKEN;
+delete process.env.VERCEL_ENV;
+process.env.BOT_SECRET = "bot-secret-0123456789abcdef";
+process.env.SESSION_SECRET = "test-session-value-123";
+process.env.OURA_CLIENT_ID = "oura-client-id";
+process.env.OURA_CLIENT_SECRET = "oura-client-secret";
+process.env.OURA_TOKEN_KEY = "oura-token-key-0123456789abcdef";
+process.env.OURA_SYNC_TIMEOUT_MS = "250";
+process.env.OURA_CACHE_MS = "720000";
+
+const { signValue } = await import("../api/_lib/core.mjs");
+const { getJSON, putJSON } = await import("../api/_lib/store.mjs");
+const { default: health } = await import("../api/health.mjs");
+const {
+  deriveHudDays,
+  isOvernightSleep,
+  isoBoise,
+  pyRound
+} = await import("../api/_lib/oura.mjs");
+
+const SECRET = process.env.BOT_SECRET;
+const TZ = "America/Boise";
+const today = L.hZone(Date.now(), TZ).day;
+const TOKEN_URL = "https://moi.ouraring.com/oauth/v2/ext/oauth-token";
+const API_BASE = "https://api.ouraring.com/v2/usercollection";
+
+function res() {
+  return { statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(s) { this.raw = s; this.json = JSON.parse(s); } };
+}
+async function call(req) {
+  const r = res();
+  await health(req, r);
+  return r;
+}
+const cookie = () => `lh_session=${signValue(process.env.SESSION_SECRET, 864e5)}`;
+const auth = () => ({ authorization: `Bearer ${SECRET}` });
+const owner = () => ({ cookie: cookie() });
+
+const seedTokens = (extra = {}) => ({
+  token_type: "bearer",
+  access_token: "access-old",
+  refresh_token: "refresh-old",
+  scope: "daily",
+  claims: { sub: "oura-user" },
+  expires_in: 86400,
+  obtained_at: Math.floor(Date.now() / 1000) - 60,
+  expires_at: Math.floor(Date.now() / 1000) + 86000,
+  ...extra
+});
+
+const snapshot = (extra = {}) => ({
+  updated: "2026-12-26T07:05:00-07:00",
+  days: [{
+    day: "2026-12-26",
+    readiness: 84,
+    sleep: 81,
+    bedtimeStart: "2026-12-25T22:18:00-07:00",
+    bedtimeEnd: "2026-12-26T06:32:00-07:00",
+    steps: 8420
+  }],
+  weight: { latestLb: 184.8, delta7dLb: -0.6, asOf: "2026-12-26" },
+  ...extra
+});
+
+function jsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body)
+  };
+}
+
+function installFetch(handler) {
+  const calls = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, opts = {}) => {
+    const href = String(url);
+    calls.push({ href, opts });
+    return handler(href, opts, calls);
+  };
+  return {
+    calls,
+    restore() { globalThis.fetch = orig; }
+  };
+}
+
+function ouraApiHandler({ sleepScore = 81, readiness = 84, steps = 9100, bedtimeStart, bedtimeEnd, type = "long_sleep", total = 28800, day = today } = {}) {
+  const start = bedtimeStart || `${L.hAdd(day, -1)}T22:18:00-07:00`;
+  const end = bedtimeEnd || `${day}T06:32:00-07:00`;
+  return async (href) => {
+    if (href.startsWith(TOKEN_URL)) {
+      return jsonResponse(200, {
+        token_type: "bearer",
+        access_token: "access-new",
+        refresh_token: "refresh-new",
+        expires_in: 86400,
+        scope: "daily"
+      });
+    }
+    if (href.includes("/daily_sleep")) return jsonResponse(200, { data: [{ day, score: sleepScore }], next_token: null });
+    if (href.includes("/daily_readiness")) return jsonResponse(200, { data: [{ day, score: readiness }], next_token: null });
+    if (href.includes("/daily_activity")) return jsonResponse(200, { data: [{ day, steps }], next_token: null });
+    if (href.includes("/sleep?" ) || href.endsWith("/sleep") || href.includes("/sleep&") || /\/sleep\?/.test(href)) {
+      return jsonResponse(200, {
+        data: [{ day, type, bedtime_start: start, bedtime_end: end, total_sleep_duration: total }],
+        next_token: null
+      });
+    }
+    throw new Error("unexpected fetch " + href);
+  };
+}
+
+async function resetStore() {
+  await putJSON("health.json", L.hNew(today));
+  await putJSON("oura-tokens.json", null);
+  await putJSON("oura-sync.json", null);
+}
+
+test("derivation matches the bot overnight rules, Boise timestamps, and 14-day window", () => {
+  assert.equal(isoBoise("2026-12-26T05:18:00Z"), "2026-12-25T22:18:00-07:00");
+  assert.equal(isoBoise("2026-07-04T12:00:00Z"), "2026-07-04T06:00:00-06:00");
+  assert.equal(isoBoise("not-a-time"), null);
+  assert.equal(pyRound(84.5), 84);
+  assert.equal(pyRound(85.5), 86);
+  assert.equal(pyRound(84.4), 84);
+
+  assert.equal(isOvernightSleep({ sleep_score: 0 }), true);
+  assert.equal(isOvernightSleep({ sleep_type: "long_sleep" }), true);
+  assert.equal(isOvernightSleep({ total_sleep_sec: 10800, bedtime_start: "2026-12-26T02:00:00Z" }), true);
+  assert.equal(isOvernightSleep({ total_sleep_sec: 10800, bedtime_start: "2026-12-26T20:00:00Z" }), false);
+  assert.equal(isOvernightSleep({ sleep_type: "sleep", total_sleep_sec: 3600, bedtime_start: "2026-12-26T21:00:00Z" }), false);
+
+  const day = "2026-12-27";
+  const storeDays = {
+    "2026-12-13": { sleep_score: 70, readiness_score: 70, steps: 1000, sleep_type: "long_sleep", bedtime_start: "2026-12-12T22:00:00-07:00", bedtime_end: "2026-12-13T06:00:00-07:00", total_sleep_sec: 28000 },
+    "2026-12-14": { sleep_score: 80.5, readiness_score: 81.5, steps: 8420.9, sleep_type: "long_sleep", bedtime_start: "2026-12-14T05:18:00Z", bedtime_end: "2026-12-14T13:32:00Z", total_sleep_sec: 28800 },
+    "2026-12-20": { sleep_type: "sleep", total_sleep_sec: 2400, bedtime_start: "2026-12-20T21:00:00Z", bedtime_end: "2026-12-20T21:40:00Z", steps: 5000, readiness_score: 90 },
+    "2026-12-27": { readiness_score: 77, steps: 1200 }
+  };
+  const days = deriveHudDays(storeDays, day);
+  assert.deepEqual(days.map((d) => d.day), ["2026-12-14", "2026-12-20", "2026-12-27"]);
+  assert.deepEqual(days[0], {
+    day: "2026-12-14",
+    readiness: 82,
+    sleep: 80,
+    bedtimeStart: "2026-12-13T22:18:00-07:00",
+    bedtimeEnd: "2026-12-14T06:32:00-07:00",
+    steps: 8420
+  });
+  assert.deepEqual(days[1], {
+    day: "2026-12-20",
+    readiness: null,
+    sleep: null,
+    bedtimeStart: null,
+    bedtimeEnd: null,
+    steps: 5000
+  });
+  assert.deepEqual(days[2], {
+    day: "2026-12-27",
+    readiness: null,
+    sleep: null,
+    bedtimeStart: null,
+    bedtimeEnd: null,
+    steps: 1200
+  });
+});
+
+test("pre-cutover owner GET leaves the bot snapshot alone and never calls Oura", async () => {
+  await resetStore();
+  await putJSON("health.json", { ...L.hNew(today), oura: snapshot() });
+  const mock = installFetch(async (href) => { throw new Error("oura should not be called: " + href); });
+  try {
+    const ownerGet = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(ownerGet.statusCode, 200);
+    assert.equal(ownerGet.json.oura.days[0].steps, 8420);
+    assert.equal(ownerGet.json.oura.weight.latestLb, 184.8);
+    assert.equal(mock.calls.length, 0);
+
+    const botPost = await call({ method: "POST", headers: auth(), body: { oura: snapshot({ days: [{ ...snapshot().days[0], steps: 1111, readiness: 60 }] }) } });
+    assert.equal(botPost.statusCode, 200);
+    assert.equal((await getJSON("health.json")).oura.days[0].steps, 1111);
+    assert.equal((await getJSON("health.json")).oura.days[0].readiness, 60);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("bot-only oura routes reject the browser session and a wrong bearer", async () => {
+  await resetStore();
+  const session = await call({ method: "POST", headers: { origin: "http://localhost:3000", cookie: cookie() }, url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  assert.equal(session.statusCode, 401);
+  const locked = await call({ method: "GET", headers: owner(), url: "/api/health?route=oura", query: { route: "oura" } });
+  assert.equal(locked.statusCode, 401);
+  const wrong = await call({ method: "GET", headers: { authorization: "Bearer not-the-secret" }, url: "/api/health?route=oura", query: { route: "oura" } });
+  assert.equal(wrong.statusCode, 401);
+  const accessSession = await call({ method: "GET", headers: owner(), url: "/api/health?route=oura-access", query: { route: "oura-access" } });
+  assert.equal(accessSession.statusCode, 401);
+  assert.equal(await getJSON("oura-tokens.json"), null);
+});
+
+test("bot can seed tokens once, read status without secrets, and fetch a short-lived access token", async () => {
+  await resetStore();
+  const seeded = await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  assert.equal(seeded.statusCode, 200);
+  assert.equal(seeded.json.ok, true);
+  assert.equal(seeded.json.configured, true);
+  assert.equal("refresh_token" in seeded.json, false);
+  assert.equal("access_token" in seeded.json, false);
+  const disk = await readFile(path.join(dir, "oura-tokens.json"), "utf8");
+  assert.equal(disk.includes("refresh-old"), false);
+  assert.equal(disk.includes("access-old"), false);
+
+  const again = await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens({ refresh_token: "refresh-other" }) });
+  assert.equal(again.statusCode, 409);
+
+  const status = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" } });
+  assert.equal(status.statusCode, 200);
+  assert.equal(status.json.configured, true);
+  assert.equal(typeof status.json.expires_at, "number");
+  assert.equal("refresh_token" in status.json, false);
+  assert.equal("access_token" in status.json, false);
+  assert.equal(JSON.stringify(status.json).includes("refresh-old"), false);
+
+  const access = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura-access", query: { route: "oura-access" } });
+  assert.equal(access.statusCode, 200);
+  assert.equal(access.json.access_token, "access-old");
+  assert.equal(access.json.expires_at, seedTokens().expires_at);
+  assert.equal("refresh_token" in access.json, false);
+});
+
+test("refresh rotates the single-use token, persists it immediately, and never returns the refresh token", async () => {
+  await resetStore();
+  const expired = seedTokens({ expires_at: Math.floor(Date.now() / 1000) - 10, obtained_at: Math.floor(Date.now() / 1000) - 90000 });
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: expired });
+  let refreshCalls = 0;
+  const mock = installFetch(async (href, opts) => {
+    if (!href.startsWith(TOKEN_URL)) throw new Error("unexpected " + href);
+    refreshCalls += 1;
+    const body = String(opts.body || "");
+    assert.match(body, /refresh_token=refresh-old/);
+    assert.match(body, /client_id=oura-client-id/);
+    return jsonResponse(200, { token_type: "bearer", access_token: "access-new", refresh_token: "refresh-new", expires_in: 3600, scope: "daily" });
+  });
+  try {
+    const access = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura-access", query: { route: "oura-access" } });
+    assert.equal(access.statusCode, 200);
+    assert.equal(access.json.access_token, "access-new");
+    assert.equal("refresh_token" in access.json, false);
+    assert.equal(refreshCalls, 1);
+    const disk = await readFile(path.join(dir, "oura-tokens.json"), "utf8");
+    assert.equal(disk.includes("refresh-old"), false);
+    assert.equal(disk.includes("refresh-new"), false);
+    assert.equal(disk.includes("access-new"), false);
+
+    const again = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura-access", query: { route: "oura-access" } });
+    assert.equal(again.json.access_token, "access-new");
+    assert.equal(refreshCalls, 1);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("concurrent refreshes spend the refresh token only once", async () => {
+  await resetStore();
+  const expired = seedTokens({ expires_at: Math.floor(Date.now() / 1000) - 10 });
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: expired });
+  let refreshCalls = 0;
+  const seen = new Set();
+  const mock = installFetch(async (href, opts) => {
+    if (!href.startsWith(TOKEN_URL)) throw new Error("unexpected " + href);
+    const body = String(opts.body || "");
+    const token = /refresh_token=([^&]+)/.exec(body)?.[1];
+    if (seen.has(token)) return jsonResponse(400, { error: "invalid_grant" });
+    seen.add(token);
+    refreshCalls += 1;
+    await new Promise((r) => setTimeout(r, 40));
+    return jsonResponse(200, { token_type: "bearer", access_token: "access-concurrent", refresh_token: "refresh-concurrent", expires_in: 3600 });
+  });
+  try {
+    const [a, b] = await Promise.all([
+      call({ method: "GET", headers: auth(), url: "/api/health?route=oura-access", query: { route: "oura-access" } }),
+      call({ method: "GET", headers: auth(), url: "/api/health?route=oura-access", query: { route: "oura-access" } })
+    ]);
+    assert.equal(a.statusCode, 200);
+    assert.equal(b.statusCode, 200);
+    assert.equal(a.json.access_token, "access-concurrent");
+    assert.equal(b.json.access_token, "access-concurrent");
+    assert.equal(refreshCalls, 1);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("owner GET fills oura.days from mocked Oura data, caches, and preserves bot weight", async () => {
+  await resetStore();
+  await putJSON("health.json", { ...L.hNew(today), oura: snapshot({ days: [{ ...snapshot().days[0], day: today, steps: 10 }] }) });
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  const mock = installFetch(ouraApiHandler({ day: today, steps: 9100, readiness: 84, sleepScore: 81 }));
+  try {
+    const first = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(first.statusCode, 200);
+    const row = first.json.oura.days.find((d) => d.day === today);
+    assert.equal(row.steps, 9100);
+    assert.equal(row.readiness, 84);
+    assert.equal(row.sleep, 81);
+    assert.equal(row.bedtimeStart, `${L.hAdd(today, -1)}T22:18:00-07:00`);
+    assert.equal(row.bedtimeEnd, `${today}T06:32:00-07:00`);
+    assert.equal(first.json.oura.weight.latestLb, 184.8);
+    const fetches = mock.calls.filter((c) => c.href.startsWith(API_BASE)).length;
+    assert.ok(fetches >= 4);
+
+    const second = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(second.json.oura.days.find((d) => d.day === today).steps, 9100);
+    assert.equal(mock.calls.filter((c) => c.href.startsWith(API_BASE)).length, fetches);
+
+    const status = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" } });
+    assert.equal(status.json.lastSync.ok, true);
+    assert.equal(typeof status.json.lastSync.at, "string");
+  } finally {
+    mock.restore();
+  }
+});
+
+test("Oura failure or slowness returns the last stored snapshot without breaking GET", async () => {
+  await resetStore();
+  await putJSON("health.json", { ...L.hNew(today), oura: snapshot() });
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+
+  const fail = installFetch(async () => jsonResponse(503, { error: "down" }));
+  try {
+    const got = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(got.statusCode, 200);
+    assert.equal(got.json.oura.days[0].steps, 8420);
+    const status = await call({ method: "GET", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" } });
+    assert.equal(status.json.lastSync.ok, false);
+  } finally {
+    fail.restore();
+  }
+
+  await putJSON("oura-sync.json", null);
+  const hang = installFetch(() => new Promise(() => {}));
+  try {
+    const started = Date.now();
+    const got = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(got.statusCode, 200);
+    assert.equal(got.json.oura.days[0].steps, 8420);
+    assert.ok(Date.now() - started < 2000);
+  } finally {
+    hang.restore();
+  }
+});
+
+test("after cutover a later older bot oura POST updates weight and keeps fresher direct days", async () => {
+  await resetStore();
+  await putJSON("health.json", { ...L.hNew(today), oura: snapshot({ updated: "2026-12-26T07:05:00-07:00" }) });
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  const mock = installFetch(ouraApiHandler({ day: today, steps: 9100 }));
+  try {
+    const synced = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    assert.equal(synced.json.oura.days.find((d) => d.day === today).steps, 9100);
+    const freshUpdated = synced.json.oura.updated;
+
+    const older = await call({
+      method: "POST",
+      headers: auth(),
+      body: { oura: snapshot({ updated: "2026-12-26T07:05:00-07:00", days: [{ ...snapshot().days[0], steps: 12 }], weight: { latestLb: 183.2, delta7dLb: -1.1, asOf: today } }) }
+    });
+    assert.equal(older.statusCode, 200);
+    const saved = await getJSON("health.json");
+    assert.equal(saved.oura.days.find((d) => d.day === today).steps, 9100);
+    assert.equal(saved.oura.updated, freshUpdated);
+    assert.equal(saved.oura.weight.latestLb, 183.2);
+    assert.equal(saved.oura.weight.delta7dLb, -1.1);
+  } finally {
+    mock.restore();
+  }
+});
+
+test("sleep endpoint prefers long_sleep over a longer nap when deriving bedtimes", async () => {
+  await resetStore();
+  await call({ method: "POST", headers: auth(), url: "/api/health?route=oura", query: { route: "oura" }, body: seedTokens() });
+  const mock = installFetch(async (href) => {
+    if (href.includes("/daily_sleep")) return jsonResponse(200, { data: [{ day: today, score: 81 }] });
+    if (href.includes("/daily_readiness")) return jsonResponse(200, { data: [{ day: today, score: 84 }] });
+    if (href.includes("/daily_activity")) return jsonResponse(200, { data: [{ day: today, steps: 100 }] });
+    if (href.includes("/sleep")) {
+      return jsonResponse(200, { data: [
+        { day: today, type: "sleep", bedtime_start: `${today}T20:00:00Z`, bedtime_end: `${today}T22:00:00Z`, total_sleep_duration: 40000 },
+        { day: today, type: "long_sleep", bedtime_start: `${L.hAdd(today, -1)}T22:18:00-07:00`, bedtime_end: `${today}T06:32:00-07:00`, total_sleep_duration: 28800 }
+      ] });
+    }
+    throw new Error(href);
+  });
+  try {
+    const got = await call({ method: "GET", headers: owner(), url: `/?day=${today}` });
+    const row = got.json.oura.days.find((d) => d.day === today);
+    assert.equal(row.bedtimeStart, `${L.hAdd(today, -1)}T22:18:00-07:00`);
+    assert.equal(row.sleep, 81);
+  } finally {
+    mock.restore();
+  }
+});
+
+test.after(async () => { await rm(dir, { recursive: true, force: true }); });
