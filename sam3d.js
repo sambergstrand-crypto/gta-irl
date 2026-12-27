@@ -1,3 +1,4 @@
+import {readMedia} from "./media.js";
 // The map plays a small idle loop. Only the full-screen viewer loads Three.js and the rig.
 const FILE="assets/sam.glb",H=1.8,still=()=>matchMedia("(prefers-reduced-motion: reduce)").matches;
 const dpr=()=>Math.min(devicePixelRatio||1,2);
@@ -14,7 +15,7 @@ async function load(){
     import("./vendor/three/examples/jsm/environments/RoomEnvironment.js")
   ]);
   RoomEnvironment=env.RoomEnvironment;
-  if(!gltfP)gltfP=new GLTFLoader().loadAsync(FILE).then(smooth).catch(e=>{gltfP=null;throw e});
+  if(!gltfP)gltfP=readMedia(FILE,"model/gltf-binary").then(file=>file.arrayBuffer()).then(bytes=>new GLTFLoader().parseAsync(bytes,"")).then(smooth).catch(e=>{gltfP=null;throw e});
   return gltfP;
 }
 function rig(){ // fresh clone + mixer per view; geometry/materials stay shared

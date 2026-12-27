@@ -1,3 +1,4 @@
+import {readMedia} from "./media.js";
 // Photos share one camera and stance, so the cuts follow the actual garment edges.
 // Photo indices also select a column of the video. Keep the original three
 // indices stable for existing saved outfits, trousers and shoes.
@@ -225,14 +226,30 @@ function wardrobeMotion(stage,canvas,notice){
     }
     control();
   }
-  function change(movie,custom=false){
+  const controller=new AbortController();
+  let lineup,atlas,selection=0;
+  async function change(movie,custom=false){
+    const id=++selection;
     cancelFrame();video.pause();failed=false;
     clip=movie;video.hidden=false;
     video.className=movie?"wd-finished wd-movie":"wd-atlas";
     if(custom&&!movie){
       failed=true;video.hidden=true;video.removeAttribute("src");video.load();control();return;
     }
-    video.src=movie||"assets/wardrobe/lineup.mp4";
+    if(!movie&&!atlas){
+      video.removeAttribute("src");video.load();
+      try{
+        lineup ||= readMedia("assets/wardrobe/lineup.mp4","video/mp4",controller.signal);
+        const file=await lineup;
+        if(disposed||selection!==id)return;
+        atlas=URL.createObjectURL(file);
+      }catch{
+        lineup=null;
+        if(!disposed&&selection===id)problem();
+        return;
+      }
+    }
+    video.src=movie||atlas;
     video.muted=true;
     sync();
   }
@@ -250,7 +267,7 @@ function wardrobeMotion(stage,canvas,notice){
     select,change,sync,
     toggle(){enabled=video.paused;sync()},
     dispose(){
-      disposed=true;cancelFrame();if(fade!==null)cancelAnimationFrame(fade);
+      disposed=true;controller.abort();if(atlas)URL.revokeObjectURL(atlas);cancelFrame();if(fade!==null)cancelAnimationFrame(fade);
       document.removeEventListener("visibilitychange",sync);
       reduced.removeEventListener("change",preference);
       video.onplaying=video.onpause=video.onerror=video.onloadeddata=null;
@@ -590,4 +607,3 @@ export async function portraitMarker(){
   const url=URL.createObjectURL(custom.preview);
   try{return await load(url)}finally{URL.revokeObjectURL(url)}
 }
-

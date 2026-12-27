@@ -34,6 +34,7 @@ async function call(method, headers, body, path = { url: "/api/health?route=biom
 }
 
 test.beforeEach(async () => {
+  await putJSON("health.json", null);
   await putJSON("biometrics.json", { entries: [] });
   await putJSON("weight.json", { entries: [] });
 });
@@ -90,4 +91,24 @@ test("an hourly Oura update preserves earlier scores when a field is null", asyn
   const response = await call("POST", bot, { ...patch, readiness:null, sleep:null, bedtimeStart:"omit" });
   assert.deepEqual(response.data.entry, { ...sunrise, ...patch });
   assert.deepEqual((await call("GET",owner)).data.entries, [response.data.entry]);
+});
+
+test("owner Fitness merges ring scores, leaving the scale, overnight readings and bot feed intact", async () => {
+  await putJSON("health.json", { oura: { updated: new Date().toISOString(),
+    days: [{day:today, readiness:81, sleep:null, steps:300}, {day:first,steps:0}, {day:L.hAdd(first,-1),steps:2}],
+    weight: { asOf:today, latestLb:152 } } });
+  await call("POST", bot, {...row, avg_hrv_ms:64, sleep:83});
+  const data=(await call("GET",owner)).data;
+  assert.deepEqual(data.entries.map(r=>r.steps),[0,300]);
+  assert.equal(data.entries[1].avg_hrv_ms,64);
+  assert.equal(data.entries[1].readiness,81);
+  assert.equal(data.entries[1].sleep,83);
+  assert.equal(data.weighIns[0].weight_lb,152);
+  await putJSON("weight.json",{entries:[{day:today,time:"06:02",source:"scale",weight_lb:151,body_fat_pct:19}]});
+  const next=(await call("GET",owner)).data;
+  assert.equal(next.weighIns.length,1);
+  assert.equal(next.weighIns[0].body_fat_pct,19);
+  const feed=(await call("GET",bot)).data;
+  assert.equal(feed.entries.length,1);
+  assert.equal(feed.entries[0].steps,0);
 });

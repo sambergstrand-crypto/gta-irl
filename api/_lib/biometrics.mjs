@@ -61,6 +61,29 @@ export default async function biometrics(req, res) {
     const weighIns = weightRows(await getJSON("weight.json")).filter(e =>
       e.day >= oldest && e.day <= today && validTime(e.time) && validLabel(e.source)
     );
+    // Reuse the existing ring feed only in the owner's display. Do not change
+    // the bot's read/write contract or persist a second copy of the snapshot.
+    if (!bot) {
+      const ring = (await getJSON("health.json"))?.oura;
+      if (Array.isArray(ring?.days) && Number.isFinite(Date.parse(ring.updated))) {
+        const time = L.hZone(Date.parse(ring.updated)).time;
+        for (const { day, readiness, sleep, steps } of ring.days) {
+          if (!L.hValidDay(day) || day < oldest || day > today) continue;
+          const entry = { day, time, source: "oura" };
+          for (const [key, value] of Object.entries({ readiness, sleep, steps })) {
+            if (Number.isFinite(value) && value >= 0 && value <= limits[key][1]) entry[key] = value;
+          }
+          if (Object.keys(entry).length > 3) byDay.set(day, { ...byDay.get(day), ...entry });
+        }
+        const w = ring.weight;
+        if (L.hValidDay(w?.asOf) && w.asOf >= oldest && w.asOf <= today &&
+            Number.isFinite(w.latestLb) && w.latestLb >= 50 && w.latestLb <= 700 &&
+            !weighIns.some(row => row.day === w.asOf)) {
+          weighIns.push({ day: w.asOf, time, source: "oura", weight_lb: w.latestLb, body_fat_pct: null });
+          weighIns.sort((a, b) => a.day.localeCompare(b.day));
+        }
+      }
+    }
     return send(res, 200, { entries: ordered(), weighIns });
   }
   const previous = byDay.get(patch.day);

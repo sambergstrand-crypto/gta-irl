@@ -32,3 +32,5 @@ Keep using the existing `/api/weight` route for weight in pounds and optional bo
 GET returns `{entries, weighIns}`. Both arrays are sorted oldest first and independently cover today and the preceding 29 Boise calendar days. Missing days are omitted. Each weigh-in has day, time, source, weight_lb and nullable body_fat_pct. Private biometrics storage is trimmed on the next accepted write. Weight storage retains its existing 180-day policy.
 
 The owner reads using the app's existing passkey session. The bot can read using its bearer credential. When an Authorization header is present it takes precedence over a cookie. The phone shortcut credential cannot read or write this route. Responses are private and uncached.
+
+The owner view also reads the current Oura snapshot in the existing health feed. Its available scores and step counts take precedence for each date. The scale takes precedence over Oura weight. This display merge leaves the original feeds and bot response unchanged.
