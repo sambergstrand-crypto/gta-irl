@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 const require = createRequire(import.meta.url);
 const dir = await mkdtemp(path.join(tmpdir(), "lh-health-"));
@@ -394,20 +395,24 @@ test("Morning Stack is the creatine log only", () => {
   assert.equal(L.hStrengthParts(rec.st, day).parts[1].label, "Creatine 1 of the last 7 days");
 });
 
+async function renderTraining(state){
+  const source = await readFile(new URL("../overview.js",import.meta.url),"utf8");
+  return runInNewContext(source+';healthOverview()',{
+    ...L,HS:state,day0:()=>today,esc:String,IC:{heart:()=>"",dumbbell:()=>""},
+    td2:type=>state.log.some(row=>row.day===today&&row.type===type)
+  });
+}
 test("Morning Stack card copy and tap are creatine only", async () => {
+  const state=L.hNew(today);
+  const html=await renderTraining(L.hLog(state,"protein",today));
+  assert.match(html,/5 g creatine/);
+  assert.match(html,/data-st="1" aria-label="Log creatine"/);
+  assert.doesNotMatch(html,/protein/i);
+  assert.match(await renderTraining(L.hLog(state,"creatine",today)),/Undo creatine/);
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
-  const line = (s) => app.split("\n").find((l) => l.includes(s));
-  const card = line("MORNING STACK");
-  assert.match(card, /SV\.creatine/);
-  assert.match(card, /5 g creatine/);
-  assert.equal(card.includes("protein"), false);
-  assert.equal(app.includes("Protein + creatine"), false);
-  const stk = line("stk=");
-  assert.match(stk, /td\("creatine"\)/);
-  assert.equal(/td\("protein"\)/.test(stk), false);
-  const tap = line("[data-st]");
-  assert.match(tap, /"creatine"/);
-  assert.equal(tap.includes("protein"), false);
+  const tap=app.split("\n").find(l=>l.includes("[data-st]"));
+  assert.match(tap,/"creatine"/);
+  assert.doesNotMatch(tap,/protein/);
 });
 
 test("phone stack logs creatine only; a bot protein write stays separate", async () => {
@@ -792,7 +797,9 @@ test("Health tab status line formats weight and steps, one side, or neither", as
   assert.equal(L.hHealthLine(scale, day), "186.2 lb (+0.4 / 7d)");
 
   const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
-  assert.match(app, /hHealthLine/);
+  const overview=await readFile(new URL("../overview.js",import.meta.url),"utf8");
+  assert.match(overview, /hHealthLine/);
+  assert.doesNotMatch(overview,/HRV|RHR/);
   assert.equal(app.includes("HRV"), false);
   assert.equal(app.includes("RHR"), false);
   const stats = app.split("\n").find((l) => l.includes("STATS_UI="));
@@ -817,15 +824,13 @@ test("owner GET /api/health can fall back to stored weigh-ins when oura.weight i
 });
 
 test("gym and Morning Stack cards can say paused, and walks stay unsupported", async () => {
-  const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
-  const line = (s) => app.split("\n").find((l) => l.includes(s));
-  assert.match(line('P="Paused, vacation"'), /Paused, vacation/);
-  assert.match(line('"LEVEL "'), /n\.paused\?P/);
-  assert.match(line("STRENGTH"), /sp\?P/);
-  assert.match(line("CARDIO"), /cp\?P/);
-  assert.match(line("MORNING STACK"), /vac\?P/);
-  assert.match(line("MORNING STACK"), /5 g creatine/);
-  assert.equal(app.includes("walk"), false);
+  const vacation=L.hVacSet(L.hNew(today),{start:L.hMonday(today),end:L.hAdd(L.hMonday(today),6)});
+  const html=await renderTraining(vacation);
+  assert.match(html,/Level 1/);
+  assert.match(html,/Strength<small>Vacation pause/);
+  assert.match(html,/Cardio<small>Vacation pause/);
+  assert.match(html,/5 g creatine · Paused/);
+  assert.doesNotMatch(html,/walk/i);
 });
 
 test.after(async () => { await rm(dir, { recursive: true, force: true }); });

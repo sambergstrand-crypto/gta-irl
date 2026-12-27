@@ -119,7 +119,10 @@ function hideOffline(){if(dataOffline)return;const e=$("#offline");if(e)e.style.
 function nextMission(){return DATA.missions.find(m=>!m.done)||DATA.missions[0]}
 /* ---- where missions are: saved pins and one-off spots, grouped (one-offs within ~60 m merge) ---- */
 let selSet=false;   // true once the user picked a mission: it (not the next one) drives route + pill
-const curM=()=>selSet&&DATA.missions[selM]||nextMission();
+function curM(){
+  const selected=selSet&&DATA.missions[selM];
+  return selected&&!selected.done?selected:nextMission();
+}
 const ACC="#FF6FB5";
 function mGroups(){
   const pins=livePins().filter(p=>p.type!=="Car"),G=pins.map(p=>({key:p.id,pin:p,lat:p.lat,lon:p.lon,name:p.name,type:p.type,ms:[],open:0})),near=(a,b)=>dxy([a.lon,a.lat],[b.lon,b.lat])<60;
@@ -134,7 +137,7 @@ function locOf(i){const m=DATA.missions[i];if(!m)return null;const g=mGroups().f
   if(typeof m.lat==="number"&&typeof m.lon==="number")return{id:"o"+i,lat:m.lat,lon:m.lon,name:m.place||"Mission",type:m.pin};
   return livePins().find(p=>p.type===m.pin&&p.type!=="Car")||null}
 /* a finished mission has no destination: no route, no directions */
-function targetPin(){if(carRoute){const c=curCar();if(c)return c;carRoute=false}const m=curM();if(!m||m.done)return null;return locOf(DATA.missions.indexOf(m))||livePins()[0]}
+function targetPin(){if(carRoute){const c=curCar();if(c)return c;carRoute=false}const m=curM();if(!m||m.done)return null;return locOf(DATA.missions.indexOf(m))}
 /* ---- driving route (OSRM) with daily cache, straight dashed fallback ---- */
 const ROUTERS=["https://routing.openstreetmap.de/routed-car/route/v1/driving/","https://router.project-osrm.org/route/v1/driving/"];
 let curRoute=null,routeTok=0,rtWhy=[];   // rtWhy: why each route service failed, shown beside a straight-line fallback
@@ -171,19 +174,28 @@ async function routeCoords(from,to){
 let lastR=null;
 async function updateRoute(){
   if(!bigMap)return;const t=targetPin(),tok=++routeTok;
+  const arrow=markers[0]?.getElement().querySelector(".me2 svg g");
+  if(arrow)arrow.setAttribute("transform","rotate("+(t?bearingTo(DATA.player,t):0)+") scale(1.4)");
   document.querySelectorAll(".pinw").forEach(e=>e.classList.toggle("target",!!t&&e.dataset.id===t.id));
-  if(!t){curRoute=null;lastR=null;const s0=bigMap.getSource&&bigMap.getSource("route");if(s0)s0.setData({type:"Feature",properties:{},geometry:{type:"LineString",coordinates:[]}});const m0=$("#pill .mi");if(m0)m0.textContent=curM()&&curM().done?"Done":"";return}
+  if(!t){curRoute=null;lastR=null;const s0=bigMap.getSource&&bigMap.getSource("route");if(s0)s0.setData({type:"Feature",properties:{},geometry:{type:"LineString",coordinates:[]}});const m0=$("#pill .mi");if(m0)m0.textContent=curM()?.done?"View history":"View missions";return}
   /* one request per trip: callers share the in-flight promise (a burst of refreshes got the route service to refuse us); a failed one is retried after 15 s */
   if(!(lastR&&lastR.tid===t.id&&dxy([lastR.from.lon,lastR.from.lat],[DATA.player.lon,DATA.player.lat])<150&&dxy([lastR.to.lon,lastR.to.lat],[t.lon,t.lat])<150&&(!lastR.bad||Date.now()-lastR.bad<15000))){
+    curRoute=null;
     const o={tid:t.id,from:{...DATA.player},to:{lat:t.lat,lon:t.lon}};o.p=routeCoords(DATA.player,t).then(x=>{if(x.approx)o.bad=Date.now();return x});lastR=o}
   const r=await lastR.p;if(tok!==routeTok)return;
   curRoute=r;
   const src=bigMap&&bigMap.getSource&&bigMap.getSource("route");
   if(src)src.setData({type:"Feature",properties:{approx:!!r.approx},geometry:{type:"LineString",coordinates:r.coords}});
-  const mi=$("#pill .mi");if(mi)mi.textContent=routeText(r,t.name)+(r.approx&&r.why?" ["+r.why+"]":"");
+  const mi=$("#pill .mi");if(mi)mi.textContent=routeText(r,t.name);
+  if(!userMoved&&(tab==="map"||tab==="brief")&&!r.approx)focusTrip(false);
+  const meta=$("#mission-board .job-distance");
+  if(meta&&curM()&&!curM().done)meta.textContent=locOf(DATA.missions.indexOf(curM()))?routeText(r,t.name):"Location unset";
   window.__routePts=r.coords.length;
 }
-function mapPad(){if(frame.classList.contains("land")){const cl=$("#cluster");return{top:90,bottom:60,left:70,right:(cl?cl.offsetWidth:158)+30}}
+function mapPad(){
+  if(tab==="brief")return {top:Math.min(74,mapwrap.clientHeight*.25),bottom:Math.min(62,mapwrap.clientHeight*.24),left:38,right:50};
+  if(tab==="map")return {top:74,bottom:Math.min(122,mapwrap.clientHeight*.32),left:44,right:72};
+  if(frame.classList.contains("land")){const cl=$("#cluster");return{top:90,bottom:60,left:70,right:(cl?cl.offsetWidth:158)+30}}
   const cl=$("#cluster"),top=(cl?cl.offsetTop+cl.offsetHeight:150)+44;return{top,bottom:90,left:44,right:70}}
 function allPoints(){return livePins().map(p=>[p.lon,p.lat]).concat(mGroups().filter(g=>g.oneoff).map(g=>[g.lon,g.lat])).concat([[DATA.player.lon,DATA.player.lat]])}
 /* all camera work goes through here: one pending rAF, never inside a map event or ResizeObserver callback */
@@ -194,9 +206,13 @@ function fitPts(pts,o){
   const b=new maplibregl.LngLatBounds();pts.forEach(p=>b.extend(p));
   const cam=bigMap.cameraForBounds(b,{padding:mapPad(),maxZoom:15,pitch:0,bearing:0});if(!cam)return;
   const opt={center:cam.center,zoom:cam.zoom,bearing:0};
-  if(o&&o.animate)bigMap.easeTo({...opt,duration:900});else bigMap.jumpTo(opt);
+  if(o&&o.animate&&!matchMedia("(prefers-reduced-motion: reduce)").matches)bigMap.easeTo({...opt,duration:900});else bigMap.jumpTo(opt);
 }
-const fitAll=()=>fitPts(pointsNear(DATA.player,allPoints(),60));
+function fitAll(){
+  const t=targetPin();
+  if((tab==="brief"||tab==="map")&&t)return focusTrip(false);
+  fitPts(pointsNear(DATA.player,allPoints(),60));
+}
 const scheduleFit=()=>later(()=>{bigMap.resize();if(!userMoved)fitAll()});
 function applyParams(){
   const z=q.get("z"),la=+q.get("lat"),lo=+q.get("lon");
@@ -210,7 +226,7 @@ function createMap(){
   if(bigMap||!mapwrap)return;
   if(!mapOK()){showOffline("Map offline");return}
   try{
-    bigMap=new maplibregl.Map({container:mapwrap,style:mapStyle(false),center:[DATA.player.lon,DATA.player.lat],zoom:12,attributionControl:false,dragRotate:false,pitchWithRotate:false,touchPitch:false,renderWorldCopies:false,fadeDuration:0,maxPitch:60,maxZoom:18,bearingSnap:0});
+    bigMap=new maplibregl.Map({container:mapwrap,style:mapStyle(mapTheme()),center:[DATA.player.lon,DATA.player.lat],zoom:12,attributionControl:false,dragRotate:false,pitchWithRotate:false,touchPitch:false,renderWorldCopies:false,fadeDuration:0,maxPitch:60,maxZoom:18,bearingSnap:0});
     window.bigMap=bigMap;
     bigMap.touchZoomRotate.disableRotation();
     bigMap.addControl(new maplibregl.AttributionControl({compact:true}),"bottom-right");
@@ -221,9 +237,10 @@ function createMap(){
     bigMap.transformCameraUpdate=n=>({pitch:pitchFor(n.zoom)});
         if(window.ResizeObserver){bigRO=new ResizeObserver(()=>{if(paramDone)scheduleFit()});bigRO.observe(mapwrap)}
     bigMap.on("load",()=>{
+      applyMapTheme();
       bigMap.addSource("route",{type:"geojson",data:{type:"Feature",geometry:{type:"LineString",coordinates:[]}}});
-      bigMap.addLayer({id:"route-glow",type:"line",source:"route",layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":"#F2B3CC","line-width":20,"line-blur":9,"line-opacity":.8}});
-      bigMap.addLayer({id:"route",type:"line",source:"route",filter:["!=",["get","approx"],true],layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":"#F4A9C8","line-width":7}});
+      bigMap.addLayer({id:"route-glow",type:"line",source:"route",layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":"#ee5b9c","line-width":20,"line-blur":9,"line-opacity":.8}});
+      bigMap.addLayer({id:"route",type:"line",source:"route",filter:["!=",["get","approx"],true],layout:{"line-cap":"round","line-join":"round"},paint:{"line-color":"#ff8dbd","line-width":6}});
       bigMap.addLayer({id:"route-dash",type:"line",source:"route",filter:["==",["get","approx"],true],layout:{"line-join":"round"},paint:{"line-color":"#F4A9C8","line-width":6,"line-dasharray":[1.4,1.6]}});
       updateRoute();
     });
@@ -279,7 +296,7 @@ function buildMarkers(){
   markers.forEach(m=>m.remove());markers=[];if(!bigMap)return;
   const t=targetPin(),brg=t?bearingTo(DATA.player,t):0;
   const me=document.createElement("div");me.className="me2";
-  me.innerHTML=`<svg viewBox="-22 -22 44 44"><circle r="19" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="14 8"/><circle r="12" fill="${INK2}"/><g transform="rotate(${brg}) scale(1.1)"><path d="M0-6L5 6 0 3-5 6Z" fill="#fff"/></g></svg>`;
+  me.innerHTML=`<svg viewBox="-22 -22 44 44"><circle r="19" fill="none" stroke="#fff" stroke-width="2.5"/><circle r="17.8" fill="${INK2}"/><g transform="rotate(${brg}) scale(1.4)"><path d="M0-6L5 6 0 3-5 6Z" fill="#fff"/></g></svg>`;
   markers.push(new maplibregl.Marker({element:me,anchor:"center"}).setLngLat([DATA.player.lon,DATA.player.lat]).addTo(bigMap));
   const G=mGroups(),items=livePins().filter(p=>p.type==="Car").map(p=>({p})).concat(G.map(g=>({p:g.oneoff?{id:g.key,type:g.type,name:g.name,lat:g.lat,lon:g.lon}:g.pin,g})));
   lastSig=mSig();
@@ -318,7 +335,10 @@ function declutter(){
     for(const b of placed){if(Math.hypot(a.x-b.x,a.y-b.y)<44){hide=true;dx=(a.x>=b.x?1:-1)*14}}
     const el=a.m.getElement(),sel=a.m._p.id===selPin;
     if(a.m._p.minor&&!a.m._big&&!sel&&z<14){el.style.display="none";continue}el.style.display="";
+    if((tab==="brief"||tab==="map") && !sel && (a.x<7||a.x>mapwrap.clientWidth-7||a.y<38||a.y>mapwrap.clientHeight)){el.style.display="none";continue}
     el.style.setProperty("--dx",dx+"px");
+    const label=el.querySelector(".pl");
+    label.classList.toggle("to-left",a.x>mapwrap.clientWidth-110);
     el.classList.toggle("lab",sel||(a.m._big&&!hide)||(z>=14.5&&!hide));
     el.style.zIndex=a.pr<0?5:3;placed.push(a)}
 }
@@ -390,9 +410,6 @@ const bLeft=()=>MONEY.weekLeft,bFrac=()=>MONEY.weekBudget>0?clamp01(MONEY.weekLe
 const ringCash=()=>MONEY?ring(bFrac(),"#7CF29A",WALLET):ring(DATA.cash/DATA.cashGoal,"#7CF29A",WALLET);
 const ringSave=()=>MONEY?ring(clamp01(MONEY.netWorth/MONEY.netWorthGoal),"#B08CFF",COINS):ring(DATA.savings/DATA.savingsGoal,"#B08CFF",COINS);
 function ago(iso){const m=Math.max(0,Math.round((Date.now()-new Date(iso))/6e4));return !iso?"":m<2?"just now":m<60?m+" min ago":m<2880?Math.round(m/60)+" hr ago":Math.round(m/1440)+" days ago"}
-function moneyTx(){const upd=MONEY.updated?`<div class="tx mut"><span>Updated ${ago(MONEY.updated)}</span></div>`:"";
-  if(!MONEY.transactions.length)return `<div class="tx"><span class="mut">No transactions this week</span></div>`+upd;
-  return [...MONEY.transactions].sort((a,b)=>b.date.localeCompare(a.date)).map(t=>`<div class="tx"><span>${t.label}</span><span class="${t.amount>0?"pos":""}">${t.amount>0?"+":t.amount<0?"-":""}${cash(Math.abs(t.amount))}</span></div>`).join("")+upd}
 function star(on){return `<svg viewBox="0 0 24 24" class="${on?"f":""}"><path d="M12 2l2.900 6.500 7.100.7-5.300 4.800 1.500 7L12 17.300 5.800 21l1.500-7L2 9.200l7.100-.7z" fill="${on?"#F08FB8":"rgba(255,255,255,.3)"}" stroke="${on?"#fff":"rgba(255,255,255,.8)"}" stroke-width="1.600" stroke-linejoin="round"/></svg>`}
 const PAL3=[["#E8A9C4","#8c6577"],["#8FE8D2","#4f8478"],["#9B8CF0","#5c5580"]];
 function bar(w,frac,col,dark,mid){return `<div class="bar ${mid===4?"seg4":mid?"mid":""} ${w==="fl"?"fl":""}" style="${w==="fl"?"":`width:${w}px;`}background:${dark}"><i style="width:${frac*100}%;background:${col}"></i></div>`}
@@ -423,16 +440,6 @@ function gcard(col,frac,center,title,sub,o={}){
 const GI=(k,c="#fff")=>IC[k](c);
 const td2=ty=>HS.log.some(e=>e.type===ty&&e.day===day0());
 const hAll=()=>{const t=day0(),s=hRollover(HS,t),d=new Date();return{n:hNums(s,t),f:hFocus(s,t,String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"))}};
-function healthBlock(){const t=day0(),s=hRollover(HS,t),n=hNums(s,t),td=ty=>HS.log.some(e=>e.type===ty&&e.day===t),
-  und=ty=>td(ty)?`<button class="gu" data-u="${ty}">Undo</button>`:"",
-  SV={protein:'<svg viewBox="0 0 24 24"><path fill="#fff" d="M12 3C8 9 6 12 6 15a6 6 0 0 0 12 0c0-3-2-6-6-12z"/></svg>',creatine:'<svg viewBox="0 0 24 24"><path fill="#fff" d="M9 3h6v2l-1 .5V10l5 8a2 2 0 0 1-1.700 3H6.700A2 2 0 0 1 5 18l5-8V5.500L9 5z"/></svg>'},
-  stk=td("creatine"),vac=hVac(s,t),P="Paused, vacation",sp=vac||n.paused||!n.strengthNeed,cp=vac||n.paused||!n.cardioNeed,
-  sm=(ty,lab,col)=>gcard(col,td(ty)?1:0,SV[ty],lab,td(ty)?"Logged today":"Tap to log today",{sm:1,tap:1,on:td(ty),attr:`data-h="${ty}"`});
-  return `<div class="gl">`+gcard("#FF6FB5",n.healthPct,`<u>${HS.level}</u>`,"LEVEL "+HS.level,n.paused?P:n.met?"Goal met, level up Sunday night":n.toGo+" to go, "+n.daysLeft+(n.daysLeft===1?" day":" days")+" left")
-  +gcard("#C86BFF",Math.min(1,n.strength/(n.strengthNeed||3)),GI("dumbbell"),"STRENGTH",sp?P:n.strength>=n.strengthNeed?"Done for the week":n.strength+" of "+n.strengthNeed+" this week",{tap:1,on:!sp&&n.strength>=n.strengthNeed,attr:'data-s="strength"',extra:und("strength")})
-  +gcard("#4FD8F0",n.cardioNeed?Math.min(1,n.cardio/n.cardioNeed):0,GI("heart"),"CARDIO",cp?P:n.cardio>=n.cardioNeed?"Done for the week":"0 of "+n.cardioNeed+" this week",{tap:1,on:!cp&&n.cardio>=n.cardioNeed,attr:'data-s="cardio"',extra:und("cardio")})
-  +gcard("#8FE8D2",stk?1:0,SV.creatine,"MORNING STACK",stk?"Logged today":vac?P:"5 g creatine",{tap:1,on:stk,attr:'data-st="1"'})
-  +`</div>`+(hHealthLine(s,t)?`<div class="hline">${hHealthLine(s,t).split(" · ").map(p=>`<span>${esc(p)}</span>`).join(" · ")}</div>`:"")}
 /* ---- mission card (anchored to the mission's pin) ---- */
 let cardMk=null,cardEl=null,cardWired=false;
 function tyIcon(type,round){const T=TYPES[type]||TYPES.Other,g=(GLYPH[T.icon]||GLYPH.dot).replace(/\$\{C\}/g,round?T.color:"#1b1722");
@@ -453,8 +460,8 @@ function sendRow(m,i){if(!m||m.done||!m.canSend||!m.agent)return"";const name=m.
 function wireSend(root){if(!root)return;root.querySelectorAll(".sa").forEach(e=>e.onclick=ev=>{ev.stopPropagation();sendToAgent(+e.dataset.sa,false)});
   root.querySelectorAll(".rs").forEach(e=>e.onclick=ev=>{ev.stopPropagation();sendToAgent(+e.dataset.rs,true)})}
 function sendToAgent(i,resend){const m=DATA.missions[i];if(!m||m.done||!m.canSend||!m.agent)return;if(sentDay(m.key)===day0()&&!resend)return;
-  const was=sentDay(m.key),op=qId();rememberSent(m.key,day0());if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);if(!API)return;
-  sendWrite({id:op,kind:"dispatch",body:{key:m.key,resend:!!resend,op}}).catch(()=>{rememberSent(m.key,was);if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);toast("Could not send")})}
+  const was=sentDay(m.key),op=qId();rememberSent(m.key,day0());if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);else if(tab==="brief")renderUI();if(!API)return;
+  sendWrite({id:op,kind:"dispatch",body:{key:m.key,resend:!!resend,op}}).catch(()=>{rememberSent(m.key,was);if(cardEl&&!cardEl.querySelector(".lst"))showCard(i);else if(tab==="brief")renderUI();toast("Could not send")})}
 /* mark done: optimistic, saved via POST api/done (static copy without /api: session-only); reverts + toast on failure */
 function setDone(i,v){const m=DATA.missions[i];if(!m||m.done===v)return;const was=[m.done,m.overdue,DATA.overdueTasks];
   if(v){m._od=m.overdue;m.done=true;m.overdue=false}else{m.done=false;m.overdue=!!m._od}
@@ -492,7 +499,7 @@ function showList(g){
   cardEl.querySelectorAll(".ck").forEach(e=>e.onclick=ev=>{ev.stopPropagation();setDone(+e.dataset.k,true)});
 }
 function showCard(i){
-  hideCard();const m=DATA.missions[i];if(!m||!bigMap)return;selM=i;selSet=true;if(carRoute){carRoute=false;updateRoute()}
+  hideCard();const m=DATA.missions[i];if(!m||!bigMap)return;selM=i;selSet=!m.done;if(carRoute){carRoute=false;updateRoute()}
   mountCard(`<div class="mcard"><div class="mh"><i class="mt">${catIcon(m)}</i><h3>${m.title}</h3></div><p>${m.note}</p><span class="k">DUE ${m.due}${m.overdue?" / OVERDUE":""}${m.done?" / DONE":""}</span>${sendRow(m,i)}<div class="mdw"><button class="md${m.done?" und":""}">${m.done?"UNDO":"MARK DONE"}</button></div></div>`,locOf(i),true);
   cardEl.querySelector(".md").onclick=ev=>{ev.stopPropagation();setDone(i,!m.done)};
   wireSend(cardEl);
@@ -521,18 +528,22 @@ function layoutCard(){
 }
 /* ================= UI ================= */
 function panelBody(){
-  if(tab==="brief"){
-    const secs=CATS.map(c=>({c,ix:DATA.missions.map((x,i)=>i).filter(i=>missionCat(DATA.missions[i])===c)})).filter(s=>s.ix.length),row=i=>{const x=DATA.missions[i];return `<div class="m ${x.done?"done":""} ${i===selM?"sel":""}" data-i="${i}"><i class="ti">${catIcon(x)}</i><span class="nm">${x.title}</span>${x.overdue?`<span class="du">${x.due}</span><b class="od"></b>`:""}${ckb(x,i)}</div>`};
-    return `<div class="mlist">`+secs.map(s=>`<h4 class="sh">${s.c.toUpperCase()}</h4>`+[...s.ix.filter(i=>!DATA.missions[i].done),...s.ix.filter(i=>DATA.missions[i].done)].map(row).join("")).join("")+`</div>`}
-  if(tab==="health")return healthBlock();
   if(tab==="stats"){const pal=["#E8A9C4","#8FE8D2","#9B8CF0"];return `<div class="gl">`+STATS_UI().map(([n,ic],k)=>gcard(pal[k%3],statInfo(n).frac,GI(ic),n.toUpperCase(),pct(statInfo(n).frac),{sm:1,tap:1,attr:`data-stat="${n}"`})).join("")+`</div>`}
-  if(MONEY)return `<div class="big"><div class="bigr">${ringSave()}NET WORTH<b>${mcash(MONEY.netWorth)}</b>of ${cash(MONEY.netWorthGoal)} goal</div><div class="bigr">${ringCash()}WEEKLY BUDGET<b${bLeft()<0?' class="neg"':""}>${bLeft()<0?mcash(-bLeft())+" over":mcash(bLeft())+" left"}</b>of ${cash(MONEY.weekBudget)}</div></div>`+moneyTx();
-  return `<div class="big"><div class="bigr">${ringSave()}SAVINGS<b>${cash(DATA.savings)}</b>of ${cash(DATA.savingsGoal)}</div><div class="bigr">${ringCash()}CASH<b>${cash(DATA.cash)}</b>of ${cash(DATA.cashGoal)} goal</div></div>`+
-  DATA.transactions.map(([a,b])=>`<div class="tx"><span>${a}</span><span class="${b[0]==="+"?"pos":""}">${b}</span></div>`).join("");
 }
-let characterView;
-function selectTab(next){
-  hideCard();tab=next;renderUI();
+function gamePanel(){
+  if(tab==="brief")return `<section id="mission-board" aria-label="Daily missions">${missionBoard()}</section>`;
+  if(tab==="health"||tab==="cash")return `<section id="overview" aria-label="${TITLES[tab]}">${overviewBody(tab)}</section>`;
+  if(tab==="stats")return `<div id="panel" class="glass"><div class="ph"><h2>${TITLES[tab]}</h2></div><div class="pb">${panelBody()}</div></div>${statSel?statCard():""}`;
+  return "";
+}
+let characterView,characterStart;
+function selectTab(next,initialView){
+  characterStart=initialView;
+  hideCard();closeSheet();tab=next;
+  if($("#toast"))$("#toast").style.display="none";
+  if(tab==="brief"){completedView=false;carRoute=false}
+  renderUI();
+  if(tab==="brief")focusTrip();
   $("#rail .on")?.focus({preventScroll:true});
 }
 // Keep the standalone wardrobe link available without loading character files on the map.
@@ -545,7 +556,7 @@ function afterUnlock(){
 }
 function syncCharacter(){
   const visible=tab==="character"&&!locked&&API!==null;
-  mapwrap.inert=tab==="character";
+  mapwrap.inert=tab==="character"||tab==="health"||tab==="cash";
   if(!visible){characterView?.abort();characterView=null;return}
   if(characterView){characterView.update?.();return}
   const controller=characterView=new AbortController();
@@ -555,7 +566,7 @@ function syncCharacter(){
   import("./character.js").then(({mountCharacter})=>{
     if(controller.signal.aborted)return;
     controller.update=mountCharacter(host,{
-      signal:controller.signal,
+      signal:controller.signal,initialView:characterStart,
       day:day0, api:()=>API,
       training:()=>hNums(hRollover(HS,day0()),day0()),
       openHealth:()=>selectTab("health"), exit:()=>selectTab("map"),
@@ -575,26 +586,40 @@ function renderUI(){
   let stars="";for(let i=0;i<5;i++)stars+=star(i<DATA.overdueTasks);
   const rail=TABS.map(k=>`<button class="ri ${k===tab?"on":""}" data-t="${k}" title="${k}" aria-label="${k==="brief"?"Missions":k[0].toUpperCase()+k.slice(1)}" ${k===tab?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true">${RAIL[k]}</svg>${RAIL_DM[k]&&k!==tab?'<span class="dm"></span>':""}</button>`).join("");
   let ui=$("#ui");if(!ui){ui=document.createElement("div");ui.id="ui";scr.appendChild(ui)}
-  ui.dataset.t=tab;
-  ui.innerHTML=`<nav id="rail" aria-label="Game">${rail}</nav>
-   <div id="pill" class="glass">${title} before ${m.due}<span class="mi">${curRoute&&t&&lastR&&lastR.tid===t.id?esc(routeText(curRoute,t.name)):(t?"~"+mi+" mi to "+esc(t.name):(m&&m.done?"Done":""))}</span></div>
+  const sameView=ui.dataset.t===tab;
+  if(!sameView&&bigMap)applyMapTheme();
+  const flow=sameView&&ui.querySelector("[data-flow][aria-pressed=true]")?.dataset.flow;
+  const old=ui.querySelector("#mission-board,#overview");
+  const scroll=sameView&&old?old.scrollTop:0;
+  const note=sameView&&old?.querySelector(".job-note[open]");
+  ui.dataset.t=tab;scr.dataset.view=tab;
+  ui.classList.toggle("expanded",showHud);
+  ui.classList.toggle("game",tab!=="character"&&tab!=="stats");
+  ui.innerHTML=`${ui.classList.contains("game")?`<header class="game-bar">${gameHeading(tab)}</header>`:""}<nav id="rail" aria-label="Game">${rail}</nav>
+   <button id="pill" class="glass">${m.done?"All missions complete":title+(m.due?" · "+m.due:"")}<span class="mi">${curRoute&&t&&lastR&&lastR.tid===t.id?esc(routeText(curRoute,t.name)):(t?"~"+mi+" mi to "+esc(t.name):(m&&m.done?"View history":"View missions"))}</span></button>
    <div id="stars"><div class="sr">${stars}</div>${DATA.overdueTasks?'<div class="sl">OVERDUE</div>':""}</div>
    <div id="cluster">${barRow("heart",PAL3[0],hNums(hRollover(HS,day0()),day0()).healthPct,{w:70,mid:4,lv:"LV "+HS.level})}${barRow("bolt",PAL3[1],stam().pct/100,{w:110})}${barRow("eye",PAL3[2],hAll().f.focusPct,{w:84})}
     <div class="rings"><div class="rg">${ringSave()}<span>${MONEY?mcash(MONEY.netWorth):cash(DATA.savings)}</span></div><div class="rg">${ringCash()}<span${MONEY&&bLeft()<0?' class="neg"':""}>${MONEY?mcash(bLeft()):cash(DATA.cash)}</span></div></div></div>
    <div id="loc"><div class="nb">N</div><div><div class="s">${nearestCityStatic(DATA.player.lat,DATA.player.lon)?"Treasure Valley":""}</div><div class="a">${esc(nearestCityStatic(DATA.player.lat,DATA.player.lon))}</div><div class="t">${DATA.weekday} ${DATA.time}</div></div></div>
-   <div id="btns"><button id="plane" aria-label="plane view" aria-pressed="false">${BTN_PLANE}</button><button id="recentre" aria-label="recentre">${BTN_ARROW}</button><button id="park" aria-label="find my car">${BTN_CAR}</button></div>
-   ${tab==="map"||tab==="character"?"":`<div id="panel" class="glass"><div class="ph"><h2>${TITLES[tab]}</h2></div><div class="pb">${panelBody()}</div></div>`}${tab==="stats"&&statSel?statCard():""}`;
+   <div id="btns">${tab==="map"?themeButton():""}<button id="plane" aria-label="plane view" aria-pressed="false">${BTN_PLANE}</button><button id="recentre" aria-label="recentre">${BTN_ARROW}</button><button id="park" aria-label="find my car">${BTN_CAR}</button></div>
+   ${gamePanel()}`;
+  if(tab==="cash"||tab==="health")bindOverview($("#overview"));
+  if(flow)ui.querySelector('[data-flow="'+flow+'"]')?.click();
+  bindGame(ui);
+  const panel=ui.querySelector("#mission-board,#overview");
+  if(panel&&note&&note.querySelector("p")?.textContent===panel.querySelector(".job-note p")?.textContent)panel.querySelector(".job-note").open=true;
+  if(panel)panel.scrollTop=scroll;
   ui.querySelectorAll("[data-stat]").forEach(e=>{e.classList.toggle("sel",e.dataset.stat===statSel)});
   ui.querySelectorAll("[data-stat]").forEach(e=>e.onclick=()=>{statSel=statSel===e.dataset.stat?null:e.dataset.stat;renderUI()});
   ui.querySelectorAll(".ri").forEach(e=>e.onclick=()=>selectTab(e.dataset.t));
-  ui.querySelectorAll(".m").forEach(e=>e.onclick=()=>{tab="map";renderUI();showCard(+e.dataset.i)});
+
   ui.querySelectorAll("[data-h]").forEach(e=>e.onclick=()=>hAct(e.classList.contains("on")?"undo":"log",e.dataset.h));
   ui.querySelectorAll("[data-u]").forEach(e=>e.onclick=ev=>{ev.stopPropagation();hAct("undo",e.dataset.u)});
   ui.querySelectorAll("[data-st]").forEach(e=>e.onclick=()=>hAct(td2("creatine")?"undo":"log","creatine"));
   ui.querySelectorAll("[data-s]").forEach(e=>e.onclick=()=>hAct("log",e.dataset.s));
-  ui.querySelectorAll(".ck").forEach(e=>e.onclick=ev=>{ev.stopPropagation();const m=DATA.missions[+e.dataset.k];setDone(+e.dataset.k,!m.done)});
-  $("#pill").onclick=()=>{hideCard();tab="map";renderUI();showCard(DATA.missions.indexOf(curM()))};
-  ui.querySelector(".rings").onclick=()=>{hideCard();tab="cash";renderUI()};
+
+  $("#pill").onclick=()=>{selectTab("brief");if(curM()?.done){completedView=true;renderUI()}};
+  ui.querySelector(".rings").onclick=()=>selectTab("cash");
   $("#recentre").onclick=()=>{userMoved=false;fitPts(curRoute?curRoute.coords:[[DATA.player.lon,DATA.player.lat]],{animate:1})};
   $("#park").onclick=findCar;
   $("#plane").onclick=()=>{planeManual=worldOn()?"off":"on";syncPlane()};
@@ -671,8 +696,8 @@ function showLock(registered){locked=true;syncCharacter();let L=document.getElem
 const QKEY="lifehud.outbox.v1",qId=()=>(Date.now().toString(36)+Math.random().toString(36).slice(2,8)).replace(/[^A-Za-z0-9_-]/g,"").slice(0,40);
 function qRead(){try{return qNorm(JSON.parse(store.getItem(QKEY)||"[]"))}catch(e){return []}}
 function qWrite(q){try{store.setItem(QKEY,JSON.stringify(qNorm(q)))}catch(e){}}
-function markOffline(){dataOffline=true;const s=snapLoad(store);showOffline(syncLabel(s&&s.at))}
-function clearDataOffline(){if(!dataOffline)return;dataOffline=false;const e=$("#offline");if(e)e.style.display="none"}
+function markOffline(){dataOffline=true;scr.classList.add("sync-offline");const s=snapLoad(store);showOffline(syncLabel(s&&s.at))}
+function clearDataOffline(){if(!dataOffline)return;dataOffline=false;scr.classList.remove("sync-offline");const e=$("#offline");if(e)e.style.display="none"}
 function pathFor(k){return k==="done"?"api/done":k==="dispatch"?"api/dispatch":"api/health"}
 async function postItem(item){const r=await fetch(pathFor(item.kind),{method:"POST",credentials:"include",headers:{"content-type":"application/json"},body:JSON.stringify(item.body)});
   if(r.ok)return "ok";if(item.kind==="dispatch"&&r.status===409)return "dup";if(r.status===401){showLock(true);return "stop"}if(r.status>=500||r.status===403)return "stop";return "drop"}
@@ -701,10 +726,15 @@ async function loadMoney(){try{const r=await fetch(API?"api/money":"money.json",
 async function loadMissions(){if(API===null||locked)return;if(typeof navigator!=="undefined"&&navigator.onLine===false){const s=snapLoad(store);if(s)applySnap(s);if(API)markOffline();return}loadHealth();loadCar();loadMoney();if(API)loadPins().then(askHome);lastLoad=Date.now();try{const r=await fetch(API?"api/missions":"missions.json",{cache:"no-store",credentials:"include"});
   if(API&&r.status===401){showLock(true);return}if(!r.ok)throw 0;const l=cleanMissions(await r.json());if(!l)throw 0;gotNet=true;if(API)snapSave(store,{at:Date.now(),missions:l});clearDataOffline();
   if(JSON.stringify(l)===JSON.stringify(DATA.missions))return;
-  DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap)updateRoute()}catch(e){const s=!gotNet&&snapLoad(store);if(s&&Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length;selM=Math.min(selM,s.missions.length-1);renderUI()}if(API)markOffline()}}
+  selSet=false;DATA.missions=l;DATA.overdueTasks=l.filter(m=>m.overdue).length;selM=Math.min(selM,l.length-1);renderUI();if(bigMap&&!userMoved)fitAll()}catch(e){const s=!gotNet&&snapLoad(store);if(s&&Array.isArray(s.missions)){DATA.missions=s.missions;DATA.overdueTasks=s.missions.filter(m=>m.overdue).length;selM=Math.min(selM,s.missions.length-1);renderUI()}if(API)markOffline()}}
 /* poll at most hourly and only while visible; refresh on becoming visible after 10+ minutes */
-initGate().then(afterUnlock);setInterval(()=>{if(document.visibilityState==="visible")loadMissions()},3600000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(Date.now()-lastLoad>600000)loadMissions()});
+initGate().then(afterUnlock);
+setInterval(()=>{
+  if(document.visibilityState!=="visible")return;
+  if(bigMap&&themePreference()==="auto")applyMapTheme();
+  loadMissions();
+},3600000);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState!=="visible")return;const t=$("#loc .t");if(t)t.textContent=DATA.weekday+" "+DATA.time;if(bigMap&&themePreference()==="auto")applyMapTheme();if(Date.now()-lastLoad>600000)loadMissions()});
 /* live location. A denied or missing fix keeps the last saved spot, or the Work pin if this phone has never had one. No city is invented. */
 function worldOn(){
   if(planeManual==="on")return true;

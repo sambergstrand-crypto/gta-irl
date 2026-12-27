@@ -24,7 +24,7 @@ function examples(today){
       lowest_hr_bpm:[56,54,60,57,59,55,53][r],avg_hrv_ms:[62,69,55,63,52,67,74][r]});
     weighIns.push({day,time:"07:20",weight_lb:176-i*.08+[.9,0,.2,.7,.1,.5,-.4][r],body_fat_pct:16.5-i*.043+[.2,0,.1,-.2,0,.1,.3][r]});
   }
-  return {entries,weighIns};
+  return {entries,weighIns,profile:{height_in:72,body_fat_goal_pct:14}};
 }
 
 function chart(points,days,today){
@@ -49,7 +49,7 @@ function chart(points,days,today){
     ${coords.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="${i===coords.length-1?4:2}" fill="currentColor"/>`).join("")}</svg>`;
 }
 
-export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,exit}){
+export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,exit,initialView}){
   const fitness=document.createElement("aside");
   fitness.className="fitness";fitness.setAttribute("aria-label","Fitness");
   const local=["localhost","127.0.0.1","[::1]"].includes(location.hostname);
@@ -61,12 +61,24 @@ export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,e
       .filter(row=>hValidDay(row?.day)&&row.day>=start&&row.day<=today&&Number.isFinite(row[key]))
       .map(row=>({day:row.day,value:row[key]})));
     // The hourly feed has scores. Only show overnight heart data if the bot supplies it.
+    const lastFat=data?.latest_body_fat;
+    const datedFat=hValidDay(lastFat?.day)&&lastFat.day<=today&&
+      Number.isFinite(lastFat.body_fat_pct)&&lastFat.body_fat_pct>=1&&lastFat.body_fat_pct<=70
+      ? {day:lastFat.day,value:lastFat.body_fat_pct} : null;
+    const latestPoint=i=>{
+      const point=series[i].at(-1);
+      return i===1&&datedFat&&(!point||datedFat.day>=point.day)?datedFat:point;
+    };
+    const goal=data?.profile?.body_fat_goal_pct;
+    const inches=Math.round(data?.profile?.height_in);
+    const height=Number.isFinite(data?.profile?.height_in)&&inches>0?Math.floor(inches/12)+"′ "+inches%12+"″":"—";
+    const goalText=Number.isFinite(goal)&&goal>=1&&goal<=70?goal+"%":"—";
     const available=i=>i<5||data?.entries.some(row=>Number.isFinite(row?.[metrics[i][0]]));
     if(!available(selected)&&state!=="Updating")selected=0;
-    const rows=series[selected],latest=rows.at(-1),[,label,,color]=metrics[selected];
+    const rows=series[selected],latest=latestPoint(selected),[,label,,color]=metrics[selected];
     const focused=fitness.contains(document.activeElement)?document.activeElement.dataset.cmd:null;
     const reading=i=>{
-      const [k,,u]=metrics[i],point=series[i].at(-1);
+      const [k,,u]=metrics[i],point=latestPoint(i);
       return point?`${fmt(point.value,k)}<small>${u}</small>`:"—";
     };
     const status=state==="Ready"?(latest?latest.day===today?"Today":stamp(latest.day):"No reading"):state;
@@ -82,9 +94,10 @@ export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,e
         <div class="bio-dates"><span>${stamp(start)}</span><span>${stamp(today)}</span></div>
         <div class="periods">${[7,30].map(n=>`<button data-cmd="d${n}" aria-pressed="${period===n}">${n} days</button>`).join("")}</div>
       </div>
-      <div class="bio-list">${metrics.map(([k,name,u,tint,d],i)=>{
+      <div class="bio-list">
+        <div class="bio-profile"><span>Height<b>${height}</b></span><span>Body fat goal<b>${goalText}</b></span></div>${metrics.map(([k,name,u,tint,d],i)=>{
         if(!available(i))return "";
-        const p=series[i].at(-1),date=p&&p.day!==today?stamp(p.day):"";
+        const p=latestPoint(i),date=p&&(i===1||p.day!==today)?stamp(p.day):"";
         return `<button data-cmd="m${i}" aria-pressed="${i===selected}" style="--accent:${tint}">${svg(d)}<span>${name}${date?'<small>'+date+'</small>':""}</span><b>${reading(i)}</b></button>`;
       }).join("")}</div>
       <button class="bio-training" data-cmd="health"><span>Training ${svg("M9 5l7 7-7 7")}</span><small>${stats.paused?"Week paused":stats.strength+" lifts · "+stats.cardio+" cardio"}</small></button>`;
@@ -110,7 +123,7 @@ export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,e
       const next=await res.json();
       if(signal.aborted||request!==controller)return;
       if(!Array.isArray(next.weighIns)||!Array.isArray(next.entries))throw Error();
-      data=next;state=data.weighIns.length||data.entries.length?"Ready":"Awaiting readings";
+      data=next;state=data.weighIns.length||data.entries.length||data.latest_body_fat?"Ready":"Awaiting readings";
       lastCheck=Date.now();
     }catch{
       if(signal.aborted||request!==controller)return;
@@ -148,7 +161,7 @@ export function mountCharacter(host,{signal,training,day,api,onLock,openHealth,e
     const view=e.target.closest("button")?.dataset.view;
     if(view&&view!==host.dataset.view)switchView(view);
   };
-  switchView("wardrobe");
+  switchView(initialView==="fitness"?"fitness":"wardrobe");
   function update(){
     if(host.dataset.view!=="fitness")return;
     if(mode!==api()||(api()===true&&!request&&Date.now()-lastCheck>=300000))return refresh();

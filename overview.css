@@ -1,0 +1,99 @@
+/* Full-height paired views below the shared game header. */
+#overview {
+  --accent:#93f5d5;--muted:#bbb9ce;--rule:1px solid #ffffff1c;
+  --pad:clamp(16px,3.4cqw,38px);
+  position:absolute;inset:calc(var(--sat) + var(--bar-h,54px)) 0 0;
+  background:#1d1c28;color:#faf9ff;overflow:auto;overscroll-behavior:contain;
+  font-size:clamp(14px,1.85cqw,17px);font-variant-numeric:tabular-nums;
+  container:overview / size;
+}
+.ov-spread {display:grid;min-height:100%;grid-template-rows:auto 1fr}
+.ov-feature,.ov-detail {min-width:0;padding:var(--pad);padding-inline:calc(var(--pad) + var(--sal)) calc(var(--pad) + var(--sar))}
+.ov-feature {background:#14141d;border-bottom:var(--rule)}
+.ov-detail {padding-bottom:calc(var(--pad) + var(--sab))}
+#overview h2,.ov-feature strong {
+  font:italic 900 1.56em/1.05 "Avenir Next Condensed","Arial Narrow",system-ui,sans-serif;
+  text-transform:uppercase;letter-spacing:-.025em
+}
+.ov-pair,.ov-row,.ov-actions {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ov-pair {flex-wrap:wrap;gap:5px}
+.ov-pair>span,.ov-row small,#overview p {font-size:.9em;color:var(--muted);font-weight:550}
+#overview button {font:inherit;font-size:.92em;cursor:pointer;color:inherit;border:none;min-height:42px;border-radius:11px;touch-action:manipulation}
+#overview button:focus-visible {outline:2px solid #fff;outline-offset:2px}
+#overview button:disabled {opacity:.55;cursor:default}
+#overview button:active {transform:scale(.97)}
+.ov-money {display:flex;flex-direction:column;justify-content:center;gap:clamp(20px,4cqh,46px);background:radial-gradient(ellipse at 100% 0%,#244642,transparent 68%),#121b22}
+.ov-amount {position:relative;isolation:isolate;container-type:inline-size}
+.ov-note {position:absolute;z-index:-1;width:35%;max-height:80%;right:-1%;top:-3%;transform:rotate(-5deg)}
+.ov-kicker,.ov-amount .ov-pair b {color:var(--accent)}
+.ov-feature strong {display:block}
+.ov-amount strong {font-size:min(75px,calc(108cqw / var(--digits)));line-height:1.1;letter-spacing:-.035em;white-space:nowrap;margin:.09em 0 .32em}
+.ov-track {margin-top:9px;height:7px;background:#ffffff20;border-radius:6px;overflow:hidden}
+.ov-track i {display:block;background:var(--accent);height:100%;border-radius:inherit}
+.ov-budget {--accent:#b9abff}
+.ov-budget.ov-over {--accent:#ff94be}
+.ov-budget .ov-pair {margin-top:10px}
+.ov-budget b {color:var(--accent);font-size:1.18em}
+.ov-budget p {margin-top:9px}
+.ov-filter {display:flex;gap:3px;background:#14141d;border-radius:12px;padding:4px;margin:1.3em 0 .65em}
+#overview .ov-filter button {flex:1;min-height:37px;background:transparent;color:var(--muted)}
+#overview .ov-filter [aria-pressed=true] {background:#30323f;color:var(--accent)}
+.ov-row {gap:12px;padding:1.2em 0;border-top:var(--rule)}
+.ov-row[hidden] {display:none}
+.ov-row>div:first-of-type {flex:1;min-width:0;overflow-wrap:anywhere}
+.ov-row small {display:block;margin-top:3px}
+.ov-row i {width:36px;height:36px;display:grid;place-items:center;font-style:normal;flex-shrink:0;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent);border-radius:50%}
+.ov-row i svg {width:19px;height:19px}
+.ov-row[data-direction="in"] b {color:var(--accent)}
+.ov-row[data-direction="in"] svg {transform:rotate(180deg)}
+.ov-row[data-direction="out"] {--accent:#cbc5ff}
+.ov-row[data-direction="neutral"] {--accent:var(--muted)}
+.ov-list>.ov-row:first-child {border-top:0}
+.ov-empty {margin-top:1em}
+.ov-training {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(14px,3cqh,34px);background:radial-gradient(ellipse at center,#442337,transparent 68%),#1a1724}
+.ov-training .ov-pair {align-self:stretch}
+.ov-gauge {position:relative;width:min(58cqw,29cqh,265px);aspect-ratio:1}
+.ov-gauge>svg {width:100%;height:100%;transform:rotate(-90deg)}
+.ov-gauge>div {position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:5px}
+.ov-gauge>div svg {width:1.45em;height:1.45em}
+.ov-gauge strong {font-size:clamp(26px,5.5cqw,46px)}
+.ov-gauge span {font-size:.88em;color:#ffc7df}
+#overview .ov-training p {font-size:1.05em;color:#faf9ff;font-weight:700}
+.ov-detail>.ov-pair:first-child {margin-bottom:1em}
+.ov-strength {--accent:#cbb2ff}
+.ov-cardio {--accent:#82d9ff}
+#overview .ov-row button {padding:0 12px;color:#11171b;background:var(--accent);min-width:65px}
+#overview .ov-row :is([data-u],[aria-label="Undo creatine"]) {color:#e5e3ee;background:#333141}
+.ov-actions {gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.ov-readings {margin-top:1.3em;border-top:var(--rule);padding-top:1.5em}
+.ov-readings p {margin-top:.65em;line-height:1.6}
+@container overview (min-width:645px) {
+  .ov-spread {grid-template-columns:51% 49%;grid-template-rows:1fr;height:100%}
+  .ov-feature,.ov-detail {overflow:auto;overscroll-behavior:contain}
+  .ov-feature {padding-right:var(--pad);padding-bottom:calc(var(--pad) + var(--sab));border-right:var(--rule);border-bottom:none;justify-content:safe center}
+  .ov-detail {padding-left:var(--pad)}
+  .ov-gauge {width:min(35cqw,48cqh,315px)}
+  .ov-training {gap:clamp(22px,7cqh,55px)}
+  .ov-training .ov-pair {justify-content:center;flex-direction:column;gap:12px}
+}
+@container overview (max-width:360px) {
+  .ov-row {gap:8px}
+  .ov-actions {flex-direction:column-reverse}
+}
+@container overview (max-height:410px) {
+  .ov-feature,.ov-detail {padding-top:13px;padding-bottom:calc(13px + var(--sab))}
+  .ov-row {padding:.7em 0}
+  .ov-money,.ov-training {gap:12px}
+  .ov-training .ov-pair {flex-direction:row;justify-content:space-between;gap:6px}
+  .ov-amount strong {font-size:min(42px,calc(108cqw / var(--digits)));margin-bottom:.2em}
+  .ov-gauge {width:min(55cqh,190px)}
+  .ov-gauge strong {font-size:25px}
+  .ov-gauge>div {gap:2px}
+  .ov-gauge>div svg {width:16px;height:16px}
+  .ov-gauge span {font-size:11px}
+  .ov-filter {margin:10px 0 0}
+  .ov-readings {margin-top:0;padding-top:12px}
+}
+
+#overview [data-fitness]{padding:0 8px 0 0;background:transparent;color:#fff;font:italic 900 clamp(20px,3cqw,28px)/1 var(--display);text-transform:uppercase}
+#overview [data-fitness] span{color:#93f5d5;font:600 19px system-ui}

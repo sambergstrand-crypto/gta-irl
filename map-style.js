@@ -1,6 +1,6 @@
 /* Stylised "game map" MapLibre style (OpenMapTiles schema, OpenFreeMap tiles).
    Flat matte colours, wide soft roads, blue-grey buildings, no street labels, city names only at valley zoom. */
-window.mapStyle = function () {
+window.mapStyle = function (theme="day") {
   const S = "openmaptiles", T = "transportation";
   const LAND = "#B4BCC6", WATER = "#3FA7B8";
   const cls = (...c) => ["match", ["get", "class"], c, true, false];
@@ -39,6 +39,22 @@ window.mapStyle = function () {
       layout: { "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]], "text-font": ["Noto Sans Bold"], "text-size": 12, "text-transform": "uppercase", "text-letter-spacing": .2, "text-max-width": 8 },
       paint: { "text-color": "rgba(42,49,69,.72)", "text-halo-color": "rgba(255,255,255,.7)", "text-halo-width": 1.6 } }
   ];
+  if(theme!=="day"){
+    const colors={
+      bg:"#242539",resid:"#242539",commerce:"#292940",grass:"#264448",pitch:"#265152",park:"#275556",
+      wood:"#224547",farm:"#2b3842",rock:"#3b394d",wet:"#29575c",sand:"#605568",
+      water:"#2d93ad",river:"#368eae","water-band":"#4198ac","water-halo":"#1b495c","river-halo":"#1b495c",
+      "bld-flat":"#393c57","bld-3d":"#434463",minor:"#52536d",major:"#73758f",freeway:"#9b93a2","freeway-lane":"#817b91"
+    };
+    if(theme==="sunset")Object.assign(colors,{
+      bg:"#554158",resid:"#614859",commerce:"#524057",grass:"#465255",park:"#456867",wood:"#365c59",
+      water:"#38899e",river:"#4396ab","bld-flat":"#755969","bld-3d":"#926878",minor:"#a37a81",major:"#f9b582",freeway:"#ffcc88"
+    });
+    for(const layer of layers){
+      if(colors[layer.id])layer.paint[layer.type+"-color"]=colors[layer.id];
+      if(layer.id==="place-city")Object.assign(layer.paint,{"text-color":"#c8c6db","text-halo-color":"#171721","text-halo-width":2});
+    }
+  }
   return { version: 8, name: "life-hud", glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
     sources: { [S]: { type: "vector", url: "https://tiles.openfreemap.org/planet" } }, layers };
 };

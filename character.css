@@ -184,3 +184,8 @@
   .wd .bio-list button{font-size:12px;padding-inline:4px}
   #character .wd-items svg{width:16px;height:16px;top:3px;left:3px}
 }
+
+.bio-profile{display:flex;gap:8px;padding:6px 0 10px;border-bottom:1px solid var(--edge);margin-bottom:5px}
+.bio-profile span{flex:1;color:#c5bed2;font-size:12px}
+.bio-profile span:last-child{text-align:right}
+.bio-profile b{display:block;font-size:16px;margin-top:4px}

@@ -1,0 +1,143 @@
+/* Shared header, map and mission log. The split follows the actual game viewport. */
+#scr{
+  container:screen / size;--display:"Avenir Next Condensed","Arial Narrow",system-ui,sans-serif;
+  --aqua:#93f5d5;--rose:#ff94be;--paper:#faf9ff;--dim:#b7b4c7;--head:calc(var(--bar-h) + var(--sat))
+}
+#ui.game{color:var(--paper)}
+.game-bar{
+  position:absolute;inset:0 0 auto;height:var(--head);padding:var(--sat) 0 0 calc(3cqw + var(--sal));
+  display:flex;align-items:stretch;gap:clamp(10px,2.9cqw,24px);background:#14141d;border-bottom:1px solid #ffffff12
+}
+.game-bar :is(h2,button){
+  color:var(--paper);background:none;border:0;position:relative;display:flex;align-items:center;
+  font:italic 900 clamp(14px,4.15cqw,23px)/1 var(--display);letter-spacing:-.35px;text-transform:uppercase
+}
+.game-bar button{cursor:pointer}
+.game-bar [aria-pressed=false]{color:#aba8b9}
+.game-bar :is(h2,[aria-pressed=true]):after{
+  content:"";position:absolute;inset:auto 1px -1px;height:3px;background:var(--aqua);transform:skewX(-25deg)
+}
+#ui.game #rail{
+  inset:var(--sat) var(--sar) auto auto;width:auto;height:var(--bar-h);border-radius:0;
+  padding:0 2cqw 0 0;gap:clamp(0px,1cqw,9px);flex-direction:row;background:none;box-shadow:none
+}
+#ui.game #rail .ri{width:clamp(24px,7.6cqw,41px);height:38px;border-radius:10px;color:#bebcc9}
+#ui.game #rail .ri svg{width:clamp(15px,4cqw,20px);height:20px}
+#ui.game #rail .ri.on{color:var(--aqua);background:#93f5d51a}
+#ui.game #rail .ri.on:before,#ui.game .ri .dm{display:none}
+#ui.game :focus-visible{outline:2px solid var(--aqua);outline-offset:-2px}
+#scr:is([data-view=cash],[data-view=health]):not(.sync-offline) #offline,
+#scr:is([data-view=cash],[data-view=health]) :is(#homeask,#btns,#cluster),
+#ui.game[data-t=brief] :is(#cluster,#btns),#ui.game[data-t=map]:not(.expanded) :is(#cluster,#stars){display:none}
+#scr:is([data-view=map],[data-view=brief]) :is(#mapwrap,#world){top:var(--head);background:#242539}
+#scr:is([data-view=map],[data-view=brief]) #mapwrap:after{
+  content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#10112055,transparent 20%,transparent 72%,#101120aa)
+}
+#scr:is([data-view=map],[data-view=brief]) #mapwrap .maplibregl-ctrl-attrib{color:#cdc9db;background:#14141dce}
+#scr:is([data-view=map],[data-view=brief]) .maplibregl-ctrl-attrib a{color:inherit}
+#scr:is([data-view=map],[data-view=brief]) .maplibregl-ctrl-attrib-button{filter:invert(1)}
+#ui.game #pill{
+  font-size:clamp(14px,2cqw,17px);line-height:1.3;text-align:left;overflow-wrap:anywhere;
+  top:calc(var(--head) + 13px);left:calc(14px + var(--sal));max-width:min(355px,100% - var(--sal) - var(--sar) - 28px);
+  background:#15141fed;padding:12px 17px;color:white;border:1px solid #ffffff1a;cursor:pointer;border-radius:16px
+}
+#ui.game #pill .mi{color:var(--rose);font-size:12px;letter-spacing:0}
+#ui.expanded #cluster{top:calc(var(--head) + 13px);background:#15141ff2}
+#ui.expanded #pill{max-width:min(390px,100% - var(--cw) - 37px - var(--sal) - var(--sar))}
+#ui.expanded #stars{left:calc(16px + var(--sal))}
+#ui.game #loc{bottom:calc(37px + var(--sab));left:calc(17px + var(--sal));max-width:calc(100% - 105px - var(--sal))}
+#ui.game #loc .s{font:italic 900 clamp(23px,4cqw,36px)/1.08 var(--display);text-transform:uppercase}
+#ui.game #loc .a,#ui.game #loc .t{font-size:13px;letter-spacing:0;text-transform:none}
+#ui.game #btns{right:calc(14px + var(--sar));bottom:calc(39px + var(--sab))}
+#ui.game #btns button{height:43px;width:43px;background:#15141ff2;border:1px solid #ffffff24}
+#ui.game #btns button.on{color:#14141d;background:var(--aqua)}
+#scr:is([data-view=map],[data-view=brief]) .pinw.lab .pl{background:#15141f;color:white;top:0;padding:5px 9px}
+#scr:is([data-view=map],[data-view=brief]) .me2 svg{filter:drop-shadow(0 0 5px #101120)}
+#scr[data-view=brief]{--pane:clamp(292px,45cqw,550px);--split:clamp(160px,40cqh,420px)}
+#scr[data-view=brief] :is(#mapwrap,#world){height:var(--split);bottom:auto}
+#scr[data-view=brief] #offline{top:calc(var(--head) + 5px);bottom:auto}
+#ui.game[data-t=brief] #loc{
+  display:block;top:calc(var(--head) + var(--split) - 67px);left:calc(var(--sal) + 16px);
+  max-width:calc(100% - 60px);bottom:auto
+}
+#ui.game[data-t=brief] #loc .s{font-size:clamp(20px,3.6cqw,33px)}
+#ui.game[data-t=brief] #loc .nb{display:none}
+#ui.game[data-t=brief] #loc .t{
+  position:absolute;top:calc(80px - var(--split));left:0;
+  border-radius:22px;padding:8px 13px;white-space:nowrap;color:white;background:#15141ff5;opacity:1
+}
+#ui.game[data-t=brief] #loc .t:before{content:"";display:inline-block;background:var(--aqua);width:7px;height:7px;border-radius:50%;margin-right:8px}
+#mission-board{
+  position:absolute;inset:calc(var(--head) + var(--split)) 0 0;overflow:auto;overscroll-behavior:contain;
+  background:#1d1c28;border:1px solid #ffffff10;container:board / inline-size;
+  padding:16px calc(4.5cqw + var(--sar)) calc(22px + var(--sab)) calc(4.5cqw + var(--sal));
+  font-size:14px;scrollbar-width:thin;scrollbar-color:#464253 transparent
+}
+#mission-board button{color:inherit;background:none;border:none;font-size:inherit;cursor:pointer}
+.job-progress,.job-status,.job-actions,.job-track,#mission-board .job{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.job-progress{color:#d6d3e3}
+.job-progress strong{color:var(--aqua)}
+.job-track{gap:5px;margin:9px 0 clamp(15px,6cqw,27px)}
+.job-track>*{height:5px;flex:1;border-radius:5px;background:#3b394a}
+.job-track b{background:var(--aqua)}
+.job-status strong,.job-time strong{color:var(--rose)}
+.job-status span,.job-time{font-size:13px;color:#d4d1de}
+#mission-board h2,.job-caption{font:italic 900 clamp(28px,10.6cqw,52px)/1 var(--display);text-transform:uppercase;letter-spacing:-.8px;margin:10px 0 11px;overflow-wrap:anywhere;text-wrap:balance}
+#mission-board h2{font-size:clamp(28px,10.6cqw,52px)}
+.job-caption{font-size:clamp(18px,5.7cqw,24px);letter-spacing:-.2px;margin:24px 0 9px}
+.job-distance,#mission-board p{color:#ccc9dc;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.job-note{margin:9px 0 0}
+.job-note summary{font-size:13px;cursor:pointer;color:#bdb8d2;padding:4px 0}
+.job-note p{margin:5px 0 12px}
+.job-actions{margin-top:16px}
+#mission-board .job-actions button{flex:1;display:flex;align-items:center;justify-content:center;gap:7px;font-weight:800;min-height:47px;background:#343241;border-radius:12px}
+#mission-board .job-actions button:first-child{background:var(--aqua);color:#14141d}
+.job-actions svg{width:16px;height:16px;fill:currentColor}
+.job-actions [data-route] svg{transform:rotate(42deg)}
+#mission-board .job{width:100%;padding:12px 0;min-height:64px;text-align:left;border-top:1px solid #ffffff1a;gap:12px}
+.job-icon{flex:none;display:grid;place-items:center;width:34px;height:34px}
+.job-icon svg{width:31px}
+.job-title{flex:1;min-width:0;font-size:15px;line-height:1.3;overflow-wrap:anywhere}
+.job-title small{display:block;font-size:12px;color:var(--dim);font-weight:500;margin-top:2px}
+.job-time{text-align:right;max-width:35%;overflow-wrap:anywhere}
+.job-time strong{display:block;font-size:11px}
+#mission-board [data-undo]{color:var(--aqua);padding:10px}
+#mission-board :is(.sa,.snd){margin:12px 0 0}
+#mission-board button.sa{background:#363446;padding:10px;border-radius:10px}
+#mission-board button.job:hover{background:#ffffff06}
+#mission-board button:active{opacity:.7}
+@container screen (width >= 600px) or ((width >= 520px) and (orientation:landscape)){
+  #scr[data-view=brief] :is(#mapwrap,#world){height:auto;bottom:0;right:var(--pane)}
+  #scr[data-view=brief] #ui.game #loc{top:auto;bottom:calc(35px + var(--sab));max-width:calc(100% - var(--pane) - 36px)}
+  #scr[data-view=brief] #ui.game #loc .t{bottom:auto;top:calc(16px + var(--head));transform:none;position:fixed;left:calc(16px + var(--sal))}
+  #scr[data-view=brief] #offline{left:22%}
+  #mission-board{inset:var(--head) 0 0 auto;width:var(--pane);padding:clamp(16px,2.4cqw,30px) calc(clamp(16px,2.6cqw,32px) + var(--sar)) calc(24px + var(--sab)) clamp(16px,2.6cqw,32px)}
+}
+@container screen (width < 361px){
+  #ui.game #rail .ri{width:7.25cqw}
+  .game-bar{gap:8px}
+  .game-bar button{font-size:13px}
+}
+@container screen (height < 480px){
+  #mission-board .job-track{margin-bottom:10px}
+  #mission-board h2{font-size:clamp(25px,8cqw,35px)}
+  .job-caption{margin-top:16px}
+  #ui.game #loc .s{font-size:20px}
+}
+#scr:is([data-view=map],[data-view=brief]) .pinw .pl.to-left{left:auto;right:calc(34px - var(--dx,0px))}
+#mission-board .snd{display:flex;align-items:center;justify-content:space-between;color:#c4c2d1}
+#mission-board button.rs{padding:10px 14px;color:var(--aqua)}
+#scr[data-view=brief] #homeask{display:none}
+@container screen (height < 435px){
+  #ui.game #btns{gap:3px}
+  #ui.game #btns button{height:35px;width:35px}
+}
+@container screen (height <= 850px) and (width < 600px){
+  #mission-board{padding-block:13px}
+  #mission-board .job-track{margin-bottom:14px}
+  #mission-board h2{font-size:clamp(25px,7.45cqw,32px);text-wrap:initial}
+  #mission-board .job{min-height:52px;padding:8px 0}
+  #mission-board .job-caption{margin:16px 0 7px}
+  #mission-board .job-note{margin:4px 0 0}
+  #mission-board .job-actions{margin-top:10px}
+}
