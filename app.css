@@ -180,6 +180,7 @@ button,input{font-family:inherit;font-weight:inherit}
 .gt{min-width:0;display:flex;flex-direction:column;gap:1px;flex:1}.gt b{font:700 17px/1.05 "Avenir Next Condensed","DIN Condensed","Arial Narrow",Impact,sans-serif;letter-spacing:.5px;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gc.sm .gt b{font-size:15px}
 .gt em{font-style:normal;font-size:11.5px;color:#d9d5e2;line-height:1.2}
 .gu{flex:none;min-height:36px;padding:0 4px;border:0;background:none;color:#d9d5e2;font:400 11px/1 inherit;font-family:inherit;text-decoration:underline;cursor:pointer}
+.hline{margin:1px 4px 0;font-size:11.5px;line-height:1.35;color:#d9d5e2;text-align:center}.hline span{white-space:nowrap}
 .gc.tap:active{transform:scale(.97);opacity:.85}
 @media (prefers-reduced-motion:reduce){.gc{transition:none}.gc.tap:active{transform:none}}
 .mcard .md:active{transform:scale(.97);opacity:.8}
