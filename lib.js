@@ -123,6 +123,12 @@ function hRollover(st,today){
 /* ---- routine (phone events) + FOCUS. Events live in st.routine.days[day]={wake,gym,bed:"HH:MM"}; a bed event after midnight (before 04:00) belongs to the previous day and is stored as "24:MM" (late). ---- */
 const HCFG={wakeBy:"06:45",wakeDays:[0,1,2,3,4],gymDays:[0,2,4],bedBy:"22:30",bedDays:[6,0,1,2,3]}; /* day numbers: 0=Mon..6=Sun */
 const hCfg=r=>({...HCFG,...(r&&r.cfg)});
+/* Focus wake cutoff for the day being scored. A later schedule change must not rescore earlier days. */
+function hWakeBy(day){if(day>="2026-12-28"&&day<="2026-12-31")return"07:45";if(day==="2027-01-01")return"07:30";return"06:45"}
+/* Scheduled wake that day's weigh-in window starts from. Weekends stay unscored; the window still follows that morning's wake. */
+function hWakeAt(day){if(day>="2026-12-28"&&day<="2026-12-31")return"07:30";if(day==="2027-01-01")return"07:15";if(day==="2027-01-02")return"06:45";if(day==="2027-01-03")return"06:15";return"06:00"}
+function hAddMin(t,n){const m=+t.slice(0,2)*60+(+t.slice(3))+n;return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")}
+function hWakeWin(day){const from=hWakeAt(day);return{from,to:hAddMin(from,15)}}
 function hZone(ms,tz){const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:tz||"America/Boise",hourCycle:"h23",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}).formatToParts(ms).map(x=>[x.type,x.value]));return{day:p.year+"-"+p.month+"-"+p.day,time:p.hour+":"+p.minute}}
 /* ev: wake|gym|bed|stack. Returns {st,day,time} (st unchanged when already recorded) or null for a bad event */
 function hRecord(st,ev,ms,tz){if(!["wake","gym","bed","stack"].includes(ev))return null;
@@ -152,7 +158,8 @@ function hFocus(st,today,now){const c=hCfg(st.routine),D=(st.routine&&st.routine
     const chk=(id,label,sched,ok,exists,by,time)=>{let s="off";if(sched){s=ok?"hit":(!isT||exists||(by&&now>by))?"missed":"pending";if(s!=="pending"){tot++;bt[id].tot++}if(s==="hit"){hit++;bt[id].hit++}}
       if(isT)list.push({id,label,state:s,...(time?{time}:{})})};
     const vac=hVac(st,day),pause=vac&&hOuraOn(st); // gym and Morning Stack pause on vacation; Oura wake/bed pause too so a trip does not score the ring
-    chk("wake","Wake",!pause&&c.wakeDays.includes(dw),wake&&wake<=c.wakeBy,!!wake,c.wakeBy,wake);
+    const wakeBy=hWakeBy(day);
+    chk("wake","Wake",!pause&&c.wakeDays.includes(dw),wake&&wake<=wakeBy,!!wake,wakeBy,wake);
     chk("gym","Gym",!vac&&c.gymDays.includes(dw),ev.gym||has("strength"),false,null,ev.gym); // any arrival time counts; today stays pending until the day ends
     chk("stack","Stack",!vac,has("creatine"),false,null,null); // Morning Stack is the creatine log, not the protein target
     chk("bed","Bed",!pause&&c.bedDays.includes(dw),bed&&bed<=c.bedBy,!!bed,c.bedBy,bed)}
@@ -311,6 +318,6 @@ function worldProject(lat,lon,width,height,view){
   let dlon=lon-clon;if(dlon>180)dlon-=360;if(dlon<-180)dlon+=360;
   return{x:width/2+dlon*(width/span),y:height/2-(lat-clat)*(height/(span*height/width))};
 }
-const api={pinsEdit,pinsClean,hCfg,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hVac,hVacSet,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hHealthLine,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor,nearCity,pointsNear,snapLoad,snapSave,syncLabel,qNorm,qPush,qSettle,qRun,flightBlank,flightStep,flightSpan,worldProject};
+const api={pinsEdit,pinsClean,hCfg,hWakeBy,hWakeAt,hWakeWin,hZone,hRecord,hFocus,hTYPES:HTYPES,hMonday,hAdd,hValidDay,hToday,hNew,hRollover,hLog,hUndo,hSet,hWake,hVac,hVacSet,hNums,hWeek,hStamina,hStrengthParts,hRecoveryParts,hFocusParts,hHealthLine,hR1,cleanMissions,cleanMoney,newPaydays,PAYDAY_MIN,missionCat,CATS,dayStamp,routeKey,metersToMiles,secondsToMin,routeText,distToSeg,distToLine,tileOf,PKEY,CKEY,pinsLoad,pinsSave,pinsEffective,pinsAdd,pinsRemove,pinsMove,carLoad,carSave,carRemove,carEffective,carPick,parkedText,simplifyStreet,haversineMi,bearingTo,pitchFor,nearCity,pointsNear,snapLoad,snapSave,syncLabel,qNorm,qPush,qSettle,qRun,flightBlank,flightStep,flightSpan,worldProject};
 if(typeof module!=="undefined")module.exports=api;else Object.assign(root,api);
 })(typeof window!=="undefined"?window:globalThis);
