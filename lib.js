@@ -216,7 +216,7 @@ function hNums(st,today){const w=hWeek(st),need=hWeekNeed(st,st.weekStart),s=Mat
   ps=need.strengthNeed?Math.min(need.strengthNeed,w.strength):0,pc=need.cardioNeed?Math.min(need.cardioNeed,w.cardio):0,denom=need.strengthNeed+need.cardioNeed;
   return{xp:(s+c)*25,strength:w.strength,cardio:w.cardio,healthPct:need.paused?(s+c)/4:denom?(ps+pc)/denom:0,strengthPct:hStrengthParts(st,today).pct,recoveryPct:hRecoveryParts(st,today).pct,
     met:!!need.paused||(w.strength>=need.strengthNeed&&w.cardio>=need.cardioNeed),toGo:need.paused?0:Math.max(0,need.strengthNeed-w.strength)+Math.max(0,need.cardioNeed-w.cardio),daysLeft:7-hDow(today),
-    paused:need.paused,strengthNeed:need.strengthNeed,cardioNeed:need.cardioNeed}}
+    paused:need.paused,vacation:hVac(st,today),strengthNeed:need.strengthNeed,cardioNeed:need.cardioNeed}}
 function hLb(n){return (Math.round(n*10)/10).toFixed(1)}
 function hSigned(n){const v=Math.round(n*10)/10;return (v>0?"+":v<0?"−":"")+Math.abs(v).toFixed(1)}
 function hWeightOf(st){const w=st&&st.oura&&st.oura.weight;if(w&&typeof w.latestLb==="number"&&isFinite(w.latestLb))return w;

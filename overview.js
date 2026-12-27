@@ -129,7 +129,7 @@ function healthOverview(){
           <circle cx="105" cy="105" r="85" stroke="#46374e"/>
           <circle cx="105" cy="105" r="85" stroke="#ff94be" stroke-dasharray="${n.healthPct*100} 100" pathLength="100"/>
         </svg>
-        <div>${IC.heart("#ff94be")}<strong>Level ${s.level}</strong><span>${vacation?"Paused":Math.round(n.healthPct*100)+"% complete"}</span></div>
+        <div>${IC.heart("#ff94be")}<strong>Level ${s.level}</strong><span>${vacation?"Paused":n.paused?"Level held":Math.round(n.healthPct*100)+"% complete"}</span></div>
       </div>
       <p>${goal}</p>
     </section>
