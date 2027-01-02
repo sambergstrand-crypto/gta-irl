@@ -16,6 +16,8 @@ The app shows built-in sample data (names, missions and balances are placeholder
 
 https://life-hud-five.vercel.app (the API is locked behind a passkey; the page itself shows sample data only)
 
+Projector wake-up dashboard: `/tv` or `/jarvis`. Morning mode: `/tv?morning=1`. Scene interval: `?seconds=10` (8 to 12).
+
 ## Run
 
 ```bash

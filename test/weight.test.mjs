@@ -258,7 +258,7 @@ test.describe("POST and GET /api/weight", { concurrency: false }, () => {
 
   test("the public /api/weight path is a rewrite onto health, not a 13th function", async () => {
     const vercel = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
-    assert.deepEqual(vercel.rewrites, [{ source: "/assets/:path*", destination: "/api/session?media=:path*" }, { source: "/api/weight", destination: "/api/health?route=weight" }]);
+    assert.deepEqual(vercel.rewrites, [{ source: "/assets/:path*", destination: "/api/session?media=:path*" }, { source: "/api/weight", destination: "/api/health?route=weight" }, { source: "/tv", destination: "/tv.html" }, { source: "/jarvis", destination: "/tv.html" }]);
     await putJSON("weight.json", null);
     await putJSON("health.json", L.hNew(today));
     const stamp = L.hWakeWin(today).from;
