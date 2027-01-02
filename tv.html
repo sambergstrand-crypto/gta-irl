@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#050914">
+<meta name="referrer" content="no-referrer">
+<title>Morning dashboard</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="apple-touch-icon.png">
+<link rel="stylesheet" href="tv.css">
+</head>
+<body>
+<canvas id="ambient" width="320" height="180" aria-hidden="true"></canvas>
+<div id="grain" aria-hidden="true"></div>
+
+<main id="stage">
+  <div id="grid" aria-hidden="true"></div>
+  <div id="dial" aria-hidden="true">
+    <div class="lens" id="lens"><i class="frost"></i><i class="spec"></i></div>
+    <svg id="ring" viewBox="0 0 1920 1080">
+      <path id="ticks" stroke="#DCEBFF" stroke-opacity=".34" stroke-width="2.5"/>
+      <circle id="orbitA" class="spin" pathLength="360" stroke="#DCEBFF" stroke-opacity=".4" stroke-width="2" stroke-dasharray="64 56 18 222"/>
+      <circle id="orbitB" class="spin back" pathLength="360" stroke="#DCEBFF" stroke-opacity=".24" stroke-width="2" stroke-dasharray="120 240"/>
+      <path id="track" stroke="#DCEBFF" stroke-opacity=".17" stroke-linecap="round"/>
+      <path id="glow" stroke-linecap="round" style="filter:blur(16px)" opacity=".6"/>
+      <path id="arc" stroke-linecap="round"/>
+      <circle id="head" class="solid" r="5"/>
+      <path id="track2" stroke="#DCEBFF" stroke-opacity=".13" stroke-width="10" stroke-linecap="round"/>
+      <path id="arc2" stroke="#F6F9FF" stroke-width="10" stroke-linecap="round"/>
+      <g id="marks"></g>
+    </svg>
+  </div>
+  <div id="scenes"></div>
+  <div id="clock" class="num"></div>
+  <div class="foot" id="sample" hidden>Waiting for Life HUD</div>
+  <div id="rail" aria-hidden="true"></div>
+  <div class="foot" id="right">
+    <span id="paused">Paused</span>
+    <button id="mic" data-state="off" aria-label="Voice control">
+      <span id="heard">Press V</span>
+      <span class="ico"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></span>
+    </button>
+  </div>
+</main>
+
+<div id="lock" hidden>
+  <section class="glass lock-card">
+    <i class="frost"></i><i class="rim"></i><i class="spec"></i>
+    <div class="in">
+      <p class="lock-kicker">Morning dashboard</p>
+      <h1>Unlock to continue</h1>
+      <p id="lockmsg">This screen uses the same passkey as Life HUD. Nothing private is shown until this device is unlocked.</p>
+      <button id="lockgo" type="button">Unlock</button>
+    </div>
+  </section>
+</div>
+
+<div id="dim" aria-hidden="true"></div>
+<script src="vendor/simplewebauthn-browser.js"></script>
+<script src="lib.js"></script>
+<script src="tv-data.js"></script>
+<script src="tv.js"></script>
+</body>
+</html>

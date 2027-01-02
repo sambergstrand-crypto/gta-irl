@@ -577,7 +577,7 @@ test("PWA resume refetches /api/health and the service worker cache is bumped", 
   assert.match(app, /applyGymRecoveryNote\(\)\}catch/);
   assert.match(app, /pageshow[\s\S]*loadHealth\(\)/);
   assert.equal(/visibilitychange[\s\S]{0,220}loadHealth\(\);if\(Date\.now\(\)-lastLoad>600000\)loadMissions\(\)/.test(app), false);
-  assert.match(sw, /lh-shell-16/);
+  assert.match(sw, /lh-shell-17/);
 });
 
 test("seed can store Oura client credentials in the encrypted token blob and refresh uses them", async () => {
